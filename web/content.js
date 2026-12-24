@@ -353,8 +353,8 @@ window.practiceContent = {
       "title": "`static` 在函数内、文件级分别有什么含义？",
       "topic": "C 语言与内存",
       "priority": false,
-      "answer": "函数内的 `static` 变量有静态存储期，调用结束后仍保留值，名字只在所在块内可见。文件级 `static` 对象和函数具有内部链接，同名定义可以出现在不同的翻译单元。",
-      "lesson": "**状态为什么串到另一条串口**\n\n假设一块板有两路串口。两路都用 `0xAA | LEN | DATA` 报文。你想复用同一个 `parser_feed(byte)`，于是把 `state` 写成函数里的 `static`，希望每次调用都记得上一次收到了哪儿。只接一路时完全正常，接第二路后却偶尔丢帧。\n\n顺着输入走一遍。UART1 收到 `0xAA`，状态改成「等长度」。UART2 接着收到自己的帧头 `0xAA`。同一个函数读到的还是那一个 `state`，于是把 `0xAA` 当成 UART1 的长度 170。若允许的长度只有 8，UART1 的半帧就被重置了。\n\n问题的根源是 `static` 给这个局部对象一个贯穿整个程序的生命周期，所有调用都访问同一个对象。它的名字仍只对当前块可见。换成文件级 `static` 函数或对象时，讨论的是名字能否从其他 `.c` 文件链接到它。生命周期、名字在哪可见、不同文件能否链接到同一个名字，是三个问题。\n\n把接口改成 `parser_feed(Parser *parser, uint8_t byte)`，两路分别传 `&uart1_parser` 与 `&uart2_parser`。复盘时交错输入两路的帧头、长度和数据，观察两份状态是否能分别推进。\n\n```text\nUART1 → parser(&state1, byte)\nUART2 → parser(&state2, byte)\n```",
+      "answer": "**函数内的 `static` 让局部变量跨调用保留值。文件级的 `static` 让变量或函数名只在当前编译单元内链接。** 函数内的变量在整个程序运行期间只对应一份对象，名字仍只在当前块可见。文件级变量本来就有静态存储期，加 `static` 改变的是链接方式。 [C11 草案 §6.2.2、§6.2.4](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf)",
+      "lesson": "**局部 `static` 保留状态，文件级 `static` 隔离模块名字**\n\n局部 `static` 的状态属于那个变量本身。下一次调用函数还会访问同一份状态，调用者换了也一样。假设一块板有两路串口，都用 `0xAA | LEN | DATA` 报文。你复用同一个 `parser_feed(byte)`，内部用 `static` 的 `state` 记住解析进度。只接一路时完全正常，接第二路后却偶尔丢帧。\n\n顺着输入走一遍。UART1 收到 `0xAA`，状态改成「等长度」。UART2 接着收到自己的帧头 `0xAA`。同一个函数读到的还是那一个 `state`，于是把 `0xAA` 当成 UART1 的长度 170。若允许的长度只有 8，UART1 的半帧就被重置了。\n\n再看文件级的用法。`uart.c` 和 `spi.c` 各自定义 `static void reset_state(void)` 时，两边都能调用自己的函数，链接器不会把两个定义当成同一个符号。若需要其他文件通过函数名调用某个函数，应把那一个定义做成外部接口，并在头文件里提供声明。 [C11 草案 §6.2.2、§6.2.4](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf)\n\n把接口改成 `parser_feed(Parser *parser, uint8_t byte)`，两路分别传 `&uart1_parser` 与 `&uart2_parser`。复盘时交错输入两路的帧头、长度和数据，观察两份状态是否能分别推进。\n\n```text\nUART1 → parser(&state1, byte)\nUART2 → parser(&state2, byte)\n```",
       "followLabel": "追问 · 把 UART 解析状态放进函数内的 `static`，能同时给两路串口使用吗？",
       "follow": "把解析器的接收状态写成函数内的 `static`，两路 UART 会共用该状态。给每路传入独立的状态结构体可以保留模块复用性。"
     },
@@ -363,7 +363,7 @@ window.practiceContent = {
       "title": "数组传给函数后，为什么 `sizeof` 算不出元素个数？",
       "topic": "C 语言与内存",
       "priority": false,
-      "answer": "函数形参 `int data[]` 会被调整为 `int *data`，在该函数里 `sizeof data` 取得指针大小。数组对象还在定义所在作用域时，`sizeof array / sizeof array[0]` 才能用来计算普通数组的元素数。驱动接口通常显式接收指针和长度。",
+      "answer": "**因为函数收到了首元素指针，`sizeof` 量到的是指针的大小。** 声明形参 `int data[10]` 时，C 会把它调整为 `int *data`。`sizeof array / sizeof array[0]` 在 `array` 的类型仍是完整数组时能求出元素数。常用接口做法是把指针和元素数一起传进去。 [C11 草案 §6.3.2.1、§6.5.3.4、§6.7.6.3](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf)",
       "lesson": "**看类型再算字节数**\n\n假设要把 10 个定长的采样点交给求平均值函数。在调用处声明 `int samples[10]`，接收函数写成 `average(int samples[10])`。你在两处都用 `sizeof` 除以单个元素大小，明明看起来是同样的 `samples[10]`，结果却不一样。\n\n以常见 64 位平台为例，`sizeof(int)` 为 4，`sizeof(int *)` 为 8。调用处的 `samples` 是完整数组对象，`sizeof samples` 得 40。函数参数里的 `int samples[10]` 会被调整为 `int *samples`，函数只收到首元素地址，所以 `sizeof samples` 得 8。后者除以 4 得到的 2 与样本数无关。\n\n试把调用改成 `average(samples + 3)`。这个参数指向原数组第 4 个元素，单看地址没人能知道你想处理后面的 7 项、3 项还是 0 项。长度必须由接口约定，例如 `average(samples + 3, 7)`。二维数组也类似，形参最外层会调整成指针，行内的维度仍决定怎么跨到下一行。\n\n复盘时用 `int local[10]` 与 `int *ptr = local` 对比 `sizeof`。你应能预测结果取决于表达式的类型，即使 `ptr` 和数组首元素指向同一地址。\n\n```text\n调用点：a[10] → 40 字节\n函数内：int *a → 8 字节（示例平台）\n```",
       "followLabel": "追问 · API 为什么常同时接收有效长度和缓冲区容量？",
       "follow": "接收有效长度和缓冲区容量是两件事，比如接收了 5 字节，数组仍可能有 32 字节可用。"
@@ -373,8 +373,8 @@ window.practiceContent = {
       "title": "结构体为什么有填充？能直接拿结构体做协议报文吗？",
       "topic": "C 语言与内存",
       "priority": true,
-      "answer": "编译器会根据 ABI 和成员对齐要求插入填充字节，结构体尾部也可能补齐。协议应逐字段定义长度、字节序和编码，再显式序列化。`packed` 是工具链相关扩展，可能带来非对齐访问，还不能解决字节序。",
-      "lesson": "**一个对齐例子**\n\n假设你要发一条设备状态消息，协议要求 1 字节类型、4 字节数值。写成结构体 `struct Msg { uint8_t type; uint32_t value; };` 后，有人直接用 `sizeof(struct Msg)` 作为发送长度。接收方按 5 字节取一帧，很快就会把后面的字节错当作下一帧。\n\n看下面图中的一个常见布局。`type=0x02` 放在偏移 0。若 `value` 要四字节对齐，它从偏移 4 开始，中间是偏移 1–3 的填充。若主机小端，`0x11223344` 在偏移 4–7 依次是 `44 33 22 11`。此时对象占 8 字节。线协议若要求高字节先发，正确的 5 字节是 `02 11 22 33 44`。\n\n把结构体设成 `packed` 可能消除这三字节，但 `value` 的字节序仍由平台决定，成员还可能落在非对齐地址。协议应明确每个字段的偏移、长度和字节序，然后逐字段编码。\n\n验证时一边看 `sizeof` 和 `offsetof(struct Msg, value)`，一边抓包对比期望的五字节。换一个四字节都不同的值，就能同时查出偏移和字节序问题。\n\n```text\n内存：[type][填充][填充][填充][value 的 4 字节]\n报文：[type][按约定排列的 value 4 字节]\n```",
+      "answer": "**结构体的填充用来满足成员和整个结构体的对齐要求。可移植的协议应按规定的长度和字节序逐字段编码。** 直接发送结构体内存会把本机的填充和字节序也带上。即使使用 `packed`，仍需处理字节序。 [C11 草案 §6.7.2.1](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf)",
+      "lesson": "**一个对齐例子**\n\n假设你要发一条设备状态消息，协议要求 1 字节类型、4 字节数值。写成结构体 `struct Msg { uint8_t type; uint32_t value; };` 后，有人直接用 `sizeof(struct Msg)` 作为发送长度。接收方按 5 字节取一帧，很快就会把后面的字节错当作下一帧。\n\n看下面图中的一个常见布局。`type=0x02` 放在偏移 0。若 `value` 要四字节对齐，它从偏移 4 开始，中间是偏移 1–3 的填充。若主机小端，`0x11223344` 在偏移 4–7 依次是 `44 33 22 11`。此时对象占 8 字节。线协议若要求高字节先发，正确的 5 字节是 `02 11 22 33 44`。\n\n为什么尾部也可能补齐？若把例子里的两个成员对调，对齐要求仍是四字节，第一个 `value` 占偏移 0–3，`type` 在偏移 4，编译器可以在尾部补三字节。这样 `Msg` 数组里的下一项从偏移 8 开始，下一项的 `value` 也满足对齐。`packed` 可能去掉填充，但字节序仍由平台决定，成员也可能变成非对齐访问。协议应独立约定每个字段的偏移、长度和字节序。 [C11 草案 §6.7.2.1](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf)\n\n验证时一边看 `sizeof` 和 `offsetof(struct Msg, value)`，一边抓包对比期望的五字节。换一个四字节都不同的值，就能同时查出偏移和字节序问题。\n\n```text\n内存：[type][填充][填充][填充][value 的 4 字节]\n报文：[type][按约定排列的 value 4 字节]\n```",
       "followLabel": "追问 · 怎么验证当前工具链生成的结构体布局？",
       "follow": "调成员顺序可能改变 `sizeof`。可通过 `sizeof` 和 `offsetof` 验证当前构建的布局。"
     },
@@ -383,7 +383,7 @@ window.practiceContent = {
       "title": "`memcpy` 和 `memmove` 如何选择？",
       "topic": "C 语言与内存",
       "priority": false,
-      "answer": "源和目标重叠时，`memcpy` 的行为未定义。`memmove` 的效果等同于先保存源字节，再复制到目标，因此允许重叠。二者都需要调用方保证相应范围可读写。",
+      "answer": "**能保证源和目标区间不相交，用 `memcpy`。区间可能重叠，用 `memmove`。** 重叠时 `memcpy` 的行为未定义，`memmove` 的结果须等价于先保存原始字节再写目标。调用方需要保证源范围可读、目标范围可写。 [C11 草案 §7.24.2](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf)",
       "lesson": "**重叠时先救还没读的内容**\n\n串口缓冲里有 `ABCDE`。假设你要把开头四个字节 `ABCD` 整体往后挪一格，为下一条前导字节空出空间。问题在于目标地址从下标 1 开始，踩进了源区间。\n\n从下标 0 开始搬，第一步把 A 写入 1，数组变成 `AACDE`。第二步本来要读取下标 1 的 B，现在却又读到了 A。若继续正向逐字节搬，最终会把后面逐个覆盖成 A。反向做就不同，先搬 D 到 4，再搬 C 到 3、B 到 2、A 到 1，最终是 `AABCD`。\n\n这说明应该保护「还没读取的源字节」。目标在源左边时，顺序反过来才对，例如把 `BCDE` 从下标 1 左移到 0，应从 B 开始搬。`memmove` 保证结果等价于先把源数据临时保存，再复制给目标，实际实现可以选择方向。重叠时调用 `memcpy` 属于未定义行为，某次跑对也不能依赖。\n\n复盘可分别预测 `dst = src + 1` 和 `dst = src - 1` 的错误方向。正式代码中需要移动可能重叠的范围时，用 `memmove` 并先校验边界。\n\n```text\nABCDE → 从末尾往前搬 → AABCD\n          先 D，再 C、B、A\n```",
       "followLabel": "追问 · 串口缓冲区向前搬移剩余数据时用哪个函数？",
       "follow": "串口解析完成后把缓冲区剩余内容向前移动，两个范围可能重叠，这里适合 `memmove`。"
@@ -393,7 +393,7 @@ window.practiceContent = {
       "title": "栈、堆、`.data`、`.bss` 在 MCU 里各放什么？",
       "topic": "C 语言与内存",
       "priority": false,
-      "answer": "栈常用于调用现场和自动变量。堆供动态分配使用。常见 MCU 链接布局中，有非零初值的可写静态对象位于 `.data`，启动代码从 Flash 复制初值到 RAM。零初始化静态对象通常在 `.bss`，启动时清零。具体布局以链接脚本和 map 文件为准。",
+      "answer": "**栈放函数调用现场和部分自动变量，堆供 `malloc` 等分配器在运行时分配。`.data` 通常放带非零初值的可写静态对象，`.bss` 通常放零初始化的静态对象。** 在常见 MCU 布局里，这两个段的运行地址都在 RAM。启动代码从 Flash 复制 `.data` 初值，再清零 `.bss`，具体初始化顺序看启动文件。实际位置以链接脚本和 map 文件为准。 [Arm Cortex-M 启动文件](https://developer.arm.com/community/arm-community-blogs/b/architectures-and-processors-blog/posts/decoding-the-startup-file-for-arm-cortex-m4)",
       "lesson": "**跟踪一个变量从镜像到运行**\n\n假设 MCU 有 `static int limit = 5;`、`static int ticks;`，任务里再声明 `uint8_t scratch[64];`。你可能会疑惑：如果可写变量放在 RAM，而掉电 RAM 不保存，上电后的 `limit` 怎么知道自己应该是 5？\n\n典型 MCU 的固件镜像在 Flash 中带有 `.data` 的初始化字节，链接器另外给 `limit` 在 RAM 分配运行地址。启动代码把 Flash 中的初值复制到 RAM，应用随后读写的是 RAM 里的那份。`ticks` 需要初始值 0，启动代码直接把 `.bss` 对应的 RAM 区域清零就够了。\n\n函数中的 `scratch` 属于这次调用的自动对象，通常在栈上分配，也可能被优化到寄存器或消掉。若改成 `static uint8_t scratch[64]`，它就跨调用存活，很可能进 `.bss`，多次调用也会共用这一份。堆则是程序通过分配器在运行中管理的区域，和这几个静态段用途不同。\n\n验证时用 map 文件找 `limit`、`ticks` 的运行地址和段，再看启动代码何时复制和清零。若修改 `limit` 后复位、没有写持久化存储，预期它会重新变成 5。\n\n```text\nFlash 初始值 → 启动复制 → RAM 的 limit\n启动清零 ─────────────→ RAM 的 ticks\n```",
       "followLabel": "追问 · 把局部数组改成 `static` 有什么影响？",
       "follow": "把局部数组改成 `static` 会减少该函数的栈占用，生命周期也随之变为整个程序。多个执行上下文共享同一份数组时需要处理并发。"
@@ -403,8 +403,8 @@ window.practiceContent = {
       "title": "为什么减去两个 Tick 能处理回绕？",
       "topic": "C 语言与内存",
       "priority": true,
-      "answer": "对两个 32 位计数值，先把差值转成 `uint32_t`，得到模 2³² 的经过时间。在真实间隔小于一整圈的前提下，比较 `(uint32_t)(now - start) >= timeout` 即可。例如 `start = UINT32_MAX - 2`，`now = 1`，差值为 4。",
-      "lesson": "**把计数器想成长度为八的表盘**\n\n假设计数器只有 3 位，每 1 ms 加 1，走到 7 之后回到 0。你在 Tick 为 6 时发出请求，规定等待 3 ms。若直接算截止 Tick 为 1，再比较 `now >= 1`，刚发完请求时 `6 >= 1` 就已成立，会提前超时。\n\n按实际经过时间走一圈中的这四个位置：起点 6，1 ms 后是 7，2 ms 后是 0，3 ms 后是 1。正确的量是 `(now − start) mod 8`。在 `now=0` 时得到 2，在 `now=1` 时得到 3。对 32 位 Tick 写 `(uint32_t)(now - start)`，原理相同，只是模数变为 2³²。\n\n这个判断依赖两次观察之间没有走完整一圈。如果从 6 原地看一次，再走 8 ms 又看到 6，两个快照和没走时完全相同，减法也只能得到 0。长周期应使用更宽的计数器或持续累计，不能单靠两个快照区分圈数。\n\n复盘可拿 `start=UINT32_MAX-2`、`timeout=4` 手算 `now=0` 和 `now=1`。答出第一个才过 3 个 Tick，第二个恰好为 4，才算把回绕讲清楚。\n\n```text\n6 → 7 → 0 → 1\n    1   2   3 步\n```",
+      "answer": "**因为计数器按固定范围回绕，把无符号 Tick 的差值还原到同一范围，正好能求出经过的步数。** 对 `uint32_t` 型的 `now`、`start`，用 `(uint32_t)(now - start)` 得到模 2³² 的差值。只要真实经过时间小于一整圈，就能把它直接和 `timeout` 比较。 [C11 草案 §6.2.5、§6.3.1.3](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf)",
+      "lesson": "**把计数器想成长度为八的表盘**\n\n假设计数器只有 3 位，每 1 ms 加 1，走到 7 之后回到 0。你在 Tick 为 6 时发出请求，规定等待 3 ms。若直接算截止 Tick 为 1，再比较 `now >= 1`，刚发完请求时 `6 >= 1` 就已成立，会提前超时。\n\n沿实际经过时间看，起点是 6，1 ms 后是 7，2 ms 后是 0，3 ms 后是 1。回绕让显示数字比连续计数少了一圈，也就是少了 8。用 `1 − 6` 得到 `−5`，补回 8 正好是 3。取模把差值恢复到 `0–7`。换成 32 位 Tick，`(uint32_t)(now - start)` 用的是同一原理，圈长是 2³²。 [C11 草案 §6.2.5、§6.3.1.3](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf)\n\n这个判断依赖两次观察之间没有走完整一圈。如果从 6 原地看一次，再走 8 ms 又看到 6，两个快照和没走时完全相同，减法也只能得到 0。长周期应使用更宽的计数器或持续累计，不能单靠两个快照区分圈数。\n\n复盘可拿 `start=UINT32_MAX-2`、`timeout=4` 手算 `now=0` 和 `now=1`。答出第一个才过 3 个 Tick，第二个恰好为 4，才算把回绕讲清楚。\n\n```text\n6 → 7 → 0 → 1\n    1   2   3 步\n```",
       "followLabel": "追问 · 如果两次观测相隔一整圈或更久，还能计算经过时间吗？",
       "follow": "经过一整圈后可能重新看到相同数值。只有两个计数快照时无法判断究竟经过了几圈。"
     },
@@ -413,7 +413,7 @@ window.practiceContent = {
       "title": "从复位到 `main()`，大致发生了什么？",
       "topic": "MCU 与外设驱动",
       "priority": false,
-      "answer": "典型 Cortex-M 从启动向量表取得初始主栈指针和复位处理入口。复位处理程序与 C 运行时完成平台、内存段和语言运行环境初始化，随后进入 `main()`。涉及 Bootloader 时，还要看向量表选择和应用跳转约定。 [Arm Cortex-M 启动文件](https://developer.arm.com/community/arm-community-blogs/b/architectures-and-processors-blog/posts/decoding-the-startup-file-for-arm-cortex-m4)",
+      "answer": "**典型 Cortex-M 的启动顺序是读取复位向量和初始栈指针 → 执行 `Reset_Handler` → 初始化运行环境 → 调用 `main()`。** 初始化通常包括芯片相关设置、把 `.data` 初值复制到 RAM、清零 `.bss`。若有 Bootloader，最早进入哪个程序取决于启动向量与后续跳转。 [Arm Cortex-M 启动文件](https://developer.arm.com/community/arm-community-blogs/b/architectures-and-processors-blog/posts/decoding-the-startup-file-for-arm-cortex-m4)",
       "lesson": "**程序还没执行，`main()` 需要的栈和初值从哪来？**\n\n假设代码声明了 `int baud = 115200;` 和 `static unsigned rx_count;`。`main()` 一开始就可能访问它们，但刚复位时，对应的 RAM 还没准备好。CPU 连调用函数用的栈也需要先知道放在哪里。启动向量表的前两项解决了第一步：取出初始主栈指针 MSP 和 `Reset_Handler` 的入口。后者才是复位后最早开始执行的程序入口。 [Arm Cortex-M 启动文件](https://developer.arm.com/community/arm-community-blogs/b/architectures-and-processors-blog/posts/decoding-the-startup-file-for-arm-cortex-m4)\n\n**沿地址走一遍。** 在典型的 Flash 启动工程里，链接器给 `baud` 留了两处位置：Flash 镜像存着 `115200`，RAM 留作运行时可修改的变量。启动代码按链接符号把 `.data` 的初值复制到 RAM，把 `.bss` 对应的 RAM 清零，于是 `rx_count` 变成 0。时钟或 FPU 等早期配置的顺序由项目的启动代码决定，C 运行环境准备好后才转到 `main()`。\n\n**怎么验证？** 在 `Reset_Handler` 和 `main()` 各打一个断点，用 map 文件定位两个变量。观察启动代码在哪条指令后写入 `baud`、把 `rx_count` 清零。若错误出现在跳转应用的场景，再核对实际启动向量、栈顶和目标入口是否都属于那个应用。\n\n```text\n向量表 → 初始 MSP 与复位入口 → 初始化 → main\n```",
       "followLabel": "追问 · 到哪里核对启动时各步骤的顺序？",
       "follow": "初始化的先后因启动文件和工具链而异。排查时结合 `Reset_Handler`、链接脚本和 map 文件。"
@@ -423,7 +423,7 @@ window.practiceContent = {
       "title": "中断处理函数里适合做哪些事？",
       "topic": "MCU 与外设驱动",
       "priority": true,
-      "answer": "根据外设规定确认并清除中断源，取出必须立即搬走的数据，留下时间戳或错误计数，再唤醒任务处理解析、日志和通信。用 GPIO 翻转或硬件计数器测 ISR 执行和最坏响应时间。",
+      "answer": "**ISR 处理有硬件时限的动作，例如确认中断来源、按手册处理标志、取出硬件 FIFO 的数据并通知任务。** 解析、打印和可能阻塞的处理放到任务里。ISR 运行越久，同一个中断的下一次事件及较低紧迫度中断就可能等越久。",
       "lesson": "**为什么串口中断里加一条日志，短包正常、长包容易丢？**\n\n假设 UART 是 115200 baud、8N1，连续收到一个字节大约只需要 `10 / 115200 ≈ 87 µs`。硬件接收空间越小，软件拿走旧字节的期限越紧。若 ISR 读走第一个字节后还花了 200 µs 打印，在只能暂存一个已接收字节的示例里，第二个字节占满缓存，第三个到达时就可能溢出。\n\n**把工作按截止时间拆开。** ISR 按手册规定读取数据或处理标志，把字节存入软件环形缓冲区，记录溢出后通知接收任务，尽快让下一次接收得到处理。任务醒来再找帧头、校验、派发命令和打印日志。搬到任务的处理仍然要有吞吐量预算，否则硬件过载会转成软件环形缓冲区满。\n\n**怎么验证？** 用 GPIO 标记 ISR 入口和出口，发送同一组连续字节，比较加日志前后的最长脉宽，同时记录 UART 硬件溢出和软件缓冲区丢弃两个计数。脉宽变短只能说明中断执行缩短，分清两个计数才知道数据丢在哪一层。\n\n```text\n外设 → ISR 取字节 → FIFO → 任务解析与日志\n```",
       "followLabel": "追问 · 清中断标志能直接读改写寄存器吗？",
       "follow": "哪些标志先读后清、哪些写 1 清零，要看芯片手册。对写 1 清零寄存器做读改写，可能顺带清掉其他已置位的标志。"
@@ -433,17 +433,17 @@ window.practiceContent = {
       "title": "轮询、中断和 DMA 到底怎么选？",
       "topic": "MCU 与外设驱动",
       "priority": false,
-      "answer": "短小、低频且可接受等待的操作用轮询容易验证。零散异步事件可以由中断捕获。连续或成批传输更适合 DMA，CPU 通过半满、完成或错误事件接管。取舍看事件频率、允许延迟、CPU 占用、缓冲区大小和实现复杂度。",
+      "answer": "**等待短且 CPU 可以等，用轮询。事件零散、需及时响应，用中断。持续或大批数据搬运，用 DMA。** 轮询时 CPU 主动检查状态，中断由硬件事件触发 CPU 处理，DMA 则将搬运交给硬件。选择时一起核对响应延迟和 CPU 预算，DMA 还要算每批数据的等待时间和缓冲区容量。",
       "lesson": "**为什么同一块板上，读一次芯片 ID 可以轮询，连续采样却更适合 DMA？**\n\n配置时读芯片 ID 只做一次，假设等几十微秒还在启动预算内，用带超时的轮询就容易写清。按键一秒才来几次，如果 CPU 每时每刻都检查它，大部分读取都在等未来事件，让边沿中断触发处理更自然。连续 ADC 则反过来，若每个样本都进中断，每秒的进入、保存现场和搬运会累积开销。\n\n**代入 8 kHz 的 ADC。** 每个样本间隔 125 µs，逐样本中断每秒需要处理 8000 次。改用 64 样本的双半区缓冲区，32 个样本攒满一半时再通知 CPU，处理事件降为每秒约 250 次。代价是最先到的样本要在半区里等近 4 ms。另一个半区填满后，DMA 将回到这一半，因此处理任务也大约只有 4 ms 在覆盖前读走它。\n\n**拿延迟约束反推。** 如果项目要求第一份样本到达后 1 ms 内就能开始处理，保持 32 个样本再通知就来不及。可以缩小每批大小，再测中断频率和处理任务的最坏耗时，确保增大的 CPU 负担仍在预算内。\n\n```text\n连续采样：ADC → DMA → 半满或完成事件 → 处理任务\n```",
       "followLabel": "追问 · DMA 已经开始传输时，谁可以访问缓冲区？",
-      "follow": "DMA 传输期间要规定哪个执行上下文拥有缓冲区，以及满或来不及消费时如何处理。"
+      "follow": "接收时，DMA 正在写的那部分缓冲区由 DMA 使用，CPU 读已完成交接的部分。发送时，CPU 准备好数据交给 DMA，传输完成前不再修改。环形或双缓冲可以让双方同时使用不同区域，还要按平台处理缓存和内存同步。"
     },
     {
       "id": "11",
       "title": "UART、SPI、I²C 的差别怎么讲？",
       "topic": "MCU 与外设驱动",
       "priority": false,
-      "answer": "常见 UART 收发通过各自的数据线异步通信，双方约定波特率和帧格式。SPI 通常用片选选择设备，由主设备提供时钟，收发两条数据线可同时工作，双方需匹配时钟极性和相位。常见 I²C 用 SDA 和 SCL 两线，开漏加上拉，按地址访问设备并进行应答。 [NXP I²C 规范](https://www.nxp.com/docs/en/user-guide/UM10204.pdf)",
+      "answer": "**UART 靠约定波特率采样，SPI 靠共享时钟与片选，I²C 靠共享时钟与总线地址。** 常见 UART 有 TX/RX、无单独时钟，双方匹配帧格式。四线 SPI 用 SCK、片选和两根数据线，可以同时收发。常见 I²C 通过开漏加上拉的 SDA/SCL 挂多个设备，地址阶段后由目标应答。 [NXP I²C 规范](https://www.nxp.com/docs/en/user-guide/UM10204.pdf)",
       "lesson": "**三种接口都在传字节，接收端怎么知道何时取每一位？**\n\nUART 不单独传时钟。接收方检测到起始位，按事先约好的位间隔去采样。比如 115200 baud 一位约 8.68 µs，一方误设为 9600 时，一位约 104 µs。波形可能还在跳，但接收端在错误的时刻取样，就会读到错字节或帧错误。\n\n**有单独的时钟线时，再看接收方怎么被选中。** SPI 由控制端显式给出 SCK，片选确定哪颗芯片响应，CPOL 和 CPHA 约定在哪个边沿采样。逻辑分析仪上时钟和数据都有，如果读取值错一位，要对照数据手册看数据在实际采样边沿有没有稳定。I²C 也有时钟，但同一对 SDA/SCL 可以挂多个地址。控制端发 START 后给出地址和读写方向，第九个时钟由接收方应答。 [NXP I²C 规范](https://www.nxp.com/docs/en/user-guide/UM10204.pdf)\n\n**从一条波形开始定位。** UART 先量起始位宽，SPI 先找片选有效的区间再核对采样边沿，I²C 则先看地址字节后的第九拍有没有应答。三者分别在验证位时钟、设备选择和目标可达性。\n\n```text\nUART：起始位 → 数据 → 停止位\nSPI ：片选有效 → 按时钟边沿收发\nI²C ：START → 地址与方向 → ACK/NACK\n```",
       "followLabel": "追问 · 用逻辑分析仪抓三种总线，分别先看什么？",
       "follow": "UART 抓波形先看位宽和帧格式，SPI 先看片选与采样边沿，I²C 先看 START、地址和 ACK。"
@@ -453,8 +453,8 @@ window.practiceContent = {
       "title": "I²C 读传感器一直 NACK，怎么排查？",
       "topic": "MCU 与外设驱动",
       "priority": true,
-      "answer": "先区分是地址阶段 NACK，还是数据阶段 NACK。用逻辑分析仪确认地址位、读写位和时钟，核对驱动接口期望的是 7 位地址还是已经移位的地址值。再查电源、上拉、上升沿、器件上电时间和寄存器访问时序。主机读最后一字节时主动 NACK 可以是正常结束。 [NXP I²C 规范](https://www.nxp.com/docs/en/user-guide/UM10204.pdf)",
-      "lesson": "**抓包上有一个 NACK，为什么有时是故障、有时是正常结束？**\n\n假设传感器的 7 位地址是 `0x48`，要读它的 `0x00` 寄存器。当协议规定先写寄存器索引再读数据时，线上顺序可拆成：START 后发 `0x90`（`0x48 << 1`，写）并等传感器 ACK，写 `0x00` 并等 ACK，随后重复 START 发 `0x91`（读）并等 ACK。传感器发出数据后，因为只读一字节，主机在该字节第九拍留下 NACK，说的是「不用再发下一字节」，然后 STOP。抓包工具可能把 `0x90` 显示为 `0x48 W`，应先确认工具显示的是地址还是整个线上字节。 [NXP I²C 规范](https://www.nxp.com/docs/en/user-guide/UM10204.pdf)\n\n**找到第一个不符合预期的第九拍。** 若第一个地址已经 NACK，先核对实际发出的地址，再查器件电源、地址脚、上拉、时钟和上电等待时间。若地址已 ACK 而选寄存器失败，观察寄存器字节、读写顺序和器件当前状态。遇到读末字节的 NACK 时，先判断那一拍谁是接收方，别把主机主动完成传输误判为传感器掉线。\n\n**自己推一遍。** 如果改为读两个字节，主机先 ACK 第一字节以继续传输，再 NACK 第二字节后发 STOP。对照下面的例子，先找地址阶段由谁应答，再找数据阶段由谁应答。\n\n```text\nSTART → 地址 → ACK → 最后一字节 → 主机 NACK → STOP\n```",
+      "answer": "**抓包找第一个异常的 NACK，先判断是谁在应答、发生在哪个阶段。** 地址阶段无应答，先查地址表示、器件电源与地址脚、上拉和时序。地址已应答却在写数据时无应答，核对寄存器索引、读写顺序及器件状态。主机读完最后一字节主动 NACK 可以是正常结束。 [NXP I²C 规范](https://www.nxp.com/docs/en/user-guide/UM10204.pdf)",
+      "lesson": "**抓包上有一个 NACK，为什么有时是故障、有时是正常结束？**\n\n**第九拍由这一字节的接收方决定。** 发送方释放 SDA。接收方拉低 SDA 表示 ACK，保持高电平表示 NACK。地址字节的接收方是传感器，读取数据字节的接收方则是主机。\n\n假设传感器的 7 位地址是 `0x48`，要读它的 `0x00` 寄存器。若器件规定先写寄存器索引再读数据，主机在 START 后发 `0x90`（`0x48 << 1`，写），得到传感器 ACK，再写 `0x00` 并等 ACK。随后重复 START 发 `0x91`（读）并等 ACK。传感器发出数据后，因为只读一字节，主机在第九拍给出 NACK，意思是「不用再发下一字节」，然后 STOP。抓包工具可能把 `0x90` 显示为 `0x48 W`，应先确认工具显示的是地址还是整个线上字节。 [NXP I²C 规范](https://www.nxp.com/docs/en/user-guide/UM10204.pdf)\n\n**找到第一个不符合预期的第九拍。** 若第一个地址已经 NACK，先核对实际发出的地址，再查器件电源、地址脚、上拉、时钟和上电等待时间。若地址已 ACK 而选寄存器失败，观察寄存器字节、读写顺序和器件当前状态。遇到读末字节的 NACK 时，先判断那一拍谁是接收方，别把主机主动完成传输误判为传感器掉线。\n\n**自己推一遍。** 如果改为读两个字节，主机先 ACK 第一字节以继续传输，再 NACK 第二字节后发 STOP。对照下面的例子，先找地址阶段由谁应答，再找数据阶段由谁应答。\n\n```text\nSTART → 地址 → ACK → 最后一字节 → 主机 NACK → STOP\n```",
       "followLabel": "追问 · 如果 SDA 一直被拉低呢？",
       "follow": "如果 SDA 一直低，先查是谁拉低以及 SCL 是否能释放。总线恢复步骤结合硬件控制权和器件手册决定。"
     },
@@ -463,7 +463,7 @@ window.practiceContent = {
       "title": "UART DMA 环形接收时，为什么 IDLE 中断不能直接当成一帧？",
       "topic": "MCU 与外设驱动",
       "priority": true,
-      "answer": "IDLE 反映线路空闲，某些发送端在帧内也会暂停，两帧也可能连发。可以用 IDLE、DMA 半满和完成事件推动任务读取新字节。任务按 DMA 写入位置处理回绕，最终按长度、分隔符或校验规则识别协议帧。",
+      "answer": "**因为 IDLE 只表明线路停了一段时间，协议帧是否结束要由协议判断。** 一帧可能分几段发，两帧也可以连着发。把 IDLE、DMA 半满或完成当作「可以处理新收到的字节」的通知，解析器再按协议的长度、分隔符和校验检查完整帧。",
       "lesson": "**为什么只要发送端中途停一下，IDLE 就可能把一帧拆成两段？**\n\n假设协议是「`AA` 帧头、一个长度字节、载荷、一个校验字节」。发送方先发 `AA 02`，等一会儿才发 `31 32 CS`。UART 只知道线路空闲，无法知道长度 `02` 代表还应有两字节载荷。第一次 IDLE 时，DMA 缓冲区有两字节，任务可以取走它们，解析器此时应停在「等待载荷」状态。后半段到达后再续收，看长度和校验是否成立。\n\n**把两个判断分开做。** IDLE、半满和完成事件回答「什么时候来搬字节」。软件以 DMA 写位置和上次消费位置确定新增的区间。比如长度为 8 的环里，读位置是 6，新写位置是 2，在确认 DMA 没套圈的条件下，要按顺序取槽位 `6、7、0、1`。解析器则回答「其中有几条完整消息」，所以两帧连发、没有空闲时也可能一次解析出两帧。若 DMA 整整跑了一圈，模 8 的位置会看起来没变，不能只用首尾位置判断有没有数据。\n\n**怎么验证？** 用同一帧分别连续发送、在长度字节后暂停发送，两次都应生成同一条消息。再把两帧连着发，并安排一条帧跨 DMA 缓冲区末尾，检查解析器能否保序得到两条消息。\n\n```text\n到达：AA LEN    [空闲]    DATA CHECK\n动作：先搬 2 字节          继续收并校验\n```",
       "followLabel": "追问 · 115200 baud 下，20 ms 最坏处理延迟大约积压多少字节？",
       "follow": "在 115200 baud、8N1 下，连续收发每字节占 10 位。若任务最坏 20 ms 才消费一次，期间约到达 231 字节。选容量还要留突发和调度余量。"
@@ -473,7 +473,7 @@ window.practiceContent = {
       "title": "STM32H7 上 DMA 搬完了，CPU 为什么还读到旧数据？",
       "topic": "MCU 与外设驱动",
       "priority": false,
-      "answer": "先确认该 DMA 能访问缓冲区所在的 RAM。若启用 D-Cache，CPU 可能读到旧缓存行。可将 DMA 缓冲区放到合适的不可缓存内存，或按芯片和驱动要求做缓存维护。发送前关注 CPU 脏数据写回，接收完成后读取前关注无效化。接收缓冲区的对齐、接收前的缓存状态和缓存行共享也需要一起处理。 [ST AN4839](https://www.st.com/resource/en/application_note/an4839-level-1-cache-on-stm32f7-series-and-stm32h7-series-stmicroelectronics.pdf)",
+      "answer": "**若接收缓冲区启用了非一致性 D-Cache，DMA 更新的是 RAM，CPU 仍可能命中旧缓存行。** 可把缓冲区放到 DMA 可达、CPU 不缓存的区域，或按芯片要求维护缓存。对接收路径，要在 DMA 开始前准备缓冲区，完成后使对应旧缓存行失效再让 CPU 读取。排查时也核对 DMA 的 RAM 可达范围和缓冲区对齐。 [ST AN4839](https://www.st.com/resource/en/application_note/an4839-level-1-cache-on-stm32f7-series-and-stm32h7-series-stmicroelectronics.pdf)",
       "lesson": "**DMA 已经返回完成，为什么 CPU 还能读出上一包的 `0x11`？**\n\n先看下面的演示。上一次处理报文时，CPU 读过接收缓冲区，D-Cache 因此留着包含 `0x11` 的缓存行。新一轮 DMA 把 `0x22` 写进 RAM，但在这个非硬件一致性的示例里，它没有使 CPU 的旧缓存行失效。CPU 在回调里重新读取同一个地址，依然可能命中含 `0x11` 的旧行。DMA 完成表示搬运结束，CPU 端读到的副本仍取决于缓存状态。 [ST AN4839](https://www.st.com/resource/en/application_note/an4839-level-1-cache-on-stm32f7-series-and-stm32h7-series-stmicroelectronics.pdf)\n\n**先分清传输方向和数据在哪里。** 内存发给外设时，要让 DMA 看见 CPU 的新数据。对于 write-back 缓冲区，具体操作通常包括发送前清理缓存，把脏行写回 RAM。外设收进内存时，要让 CPU 看见 DMA 的新数据。驱动按平台要求准备接收缓冲区，完成后让对应旧缓存行失效，再允许 CPU 来读。若接收缓冲和别的变量共用一个缓存行，失效整行还可能丢掉其他变量未回写的修改，因此要留意对齐和按缓存行划分缓冲区。\n\n**怎么缩小范围？** 先确认 DMA 能访问该芯片上的那段 RAM，并核对真实完成标志和错误状态。然后用两包不同固定字节重现，比如 `0x11` 和 `0x22`，比较合适的非缓存区与缓存区。若合适的非缓存区可读到新数据，再核对原路径的缓存维护时机和范围。\n\n```text\nCPU 缓存：旧字节\nRAM     ：旧字节 ──DMA──→ 新字节\nCPU     ：按要求维护缓存后，再读取\n```",
       "followLabel": "追问 · 为什么 DMA 缓冲区要考虑缓存行对齐和共享？",
       "follow": "把 DMA 接收缓冲区和普通变量放进同一缓存行，进行整条缓存行的无效化时可能丢掉普通变量的脏数据。"
@@ -483,7 +483,7 @@ window.practiceContent = {
       "title": "任务创建后何时运行？任务阻塞时 CPU 在做什么？",
       "topic": "FreeRTOS 与并发",
       "priority": true,
-      "answer": "创建任务使任务具备被调度的条件。单核抢占配置下，调度器选择优先级最高的就绪任务。任务等待队列、通知或定时器时可进入阻塞态，等待条件满足后重新就绪。没有其他就绪任务时可以运行空闲任务。 [FreeRTOS 任务状态](https://w3ww.freertos.org/Documentation/02-Kernel/02-Kernel-features/01-Tasks-and-co-routines/02-Task-states/)",
+      "answer": "**任务创建成功先进入就绪态，调度器运行后才会执行。任务阻塞时，CPU 可以运行其他就绪任务，没有时就运行空闲任务。** 在单核抢占模式下，调度器挑最高优先级的就绪任务，因此运行期间新建的高优先级任务可以抢占创建者。等到队列有数据或延时到期，阻塞任务重新就绪，再参与调度。 [FreeRTOS 任务状态](https://w3ww.freertos.org/Documentation/02-Kernel/02-Kernel-features/01-Tasks-and-co-routines/02-Task-states/)",
       "lesson": "**采样任务睡了 100 ms，为什么串口任务没有一起停？**\n\n假设单核抢占式调度已经启动，有一个高优先级采样任务和一个低优先级串口任务。创建成功只让任务具备被调度的资格，具体谁先执行取决于当时的就绪任务和优先级。采样任务先跑，读完传感器后请求延时 100 ms。调度器记录它等待的条件，把它移出就绪集合，并选下一个就绪任务，因此串口任务能趁这段时间解析数据。 [FreeRTOS 任务状态](https://w3ww.freertos.org/Documentation/02-Kernel/02-Kernel-features/01-Tasks-and-co-routines/02-Task-states/)\n\n**按图看 100 ms 到点时的变化。** 计时到点，采样任务从阻塞变回就绪。它此时优先级较高，在正常抢占条件下可接着运行。如果两个任务还分别等串口数据和下一次采样，两边都不就绪时空闲任务才有机会运行。也就是说，阻塞某个任务给调度器留下了运行别人的机会。\n\n**对比一种常见故障。** 把采样任务的阻塞等待换成 `while` 忙轮询时，采样任务始终占着高优先级执行机会，低优先级串口任务可能长时间跑不到。分别用两根 GPIO 标记两个任务工作区间。阻塞版本能在采样的间隔里看到串口脉冲，忙轮询版本的串口脉冲可能消失。\n\n```text\n采样任务：运行 → 等周期（阻塞）→ 就绪 → 运行\n串口任务：             可运行\n```",
       "followLabel": "追问 · 一个高优先级任务为什么会让低优先级任务一直不跑？",
       "follow": "高优先级任务一直忙轮询会让低优先级任务长期拿不到 CPU。检查任务是否真的进入阻塞。"
@@ -493,7 +493,7 @@ window.practiceContent = {
       "title": "队列、信号量、互斥锁、任务通知怎么选？",
       "topic": "FreeRTOS 与并发",
       "priority": true,
-      "answer": "队列用于传递消息，能按配置的元素大小复制数据。信号量适合事件同步或资源计数。互斥锁由持有者释放，FreeRTOS 的互斥锁提供优先级继承。已知只有一个接收任务且语义匹配时，可用任务通知传事件或计数。 [FreeRTOS 任务间协调](https://docs.aws.amazon.com/freertos/latest/userguide/inter-task-coordination.html)",
+      "answer": "**要传多条消息用队列，要同步事件或管理资源名额用信号量，要独占共享资源用互斥锁。只需唤醒一个已知任务时，可以用任务通知。** 队列按元素大小复制内容。互斥锁由持有者释放，FreeRTOS 的互斥锁支持优先级继承。任务通知也能传计数或事件位。 [FreeRTOS 任务间协调](https://docs.aws.amazon.com/freertos/latest/userguide/inter-task-coordination.html)",
       "lesson": "**采样做了三次，处理任务晚一点醒，究竟要拿到三份数据还是一次提醒？**\n\n假设采样任务分别得到 `(10 ms, 23 °C)`、`(20 ms, 24 °C)`、`(30 ms, 25 °C)`。如果历史曲线需要三份数据，就让队列按元素大小复制每条消息，消费者醒来后可按队列里的顺序逐条取出。只给消费者一次「有工作」通知，再让它读一个会被不断覆盖的全局温度，醒来时可能只剩 25 °C。队列容量有限，第四份能否写入还要按项目定义等待、拒绝或合并策略。 [FreeRTOS 任务间协调](https://docs.aws.amazon.com/freertos/latest/userguide/inter-task-coordination.html)\n\n**另外三种机制能表达什么？** 数据若已放在 DMA 缓冲区，只需要唤醒唯一的处理任务，可以用任务通知告诉它去检查缓冲区。若维护的是「还剩几个可借用缓冲块」，计数信号量可表达可用名额，具体块的位置仍要另外管理。若两个任务共用一条 I²C 总线，某次事务从写寄存器索引到读完之间需要排他访问，就由开始事务的任务拿互斥锁，完成后由该任务释放。\n\n**自己验证选型。** 故意让消费者在三次采样后才运行。要区分「它被唤醒几次」与「它能否拿到三条原始样本」。如果队列中存的是同一个采样区的指针，三条队列记录也可能全指向最后一次写入的内容。\n\n```text\n数据包 → 队列 → 消费任务\n有工作 → 任务通知 → 指定任务\n共享总线 → 由持锁任务使用\n```",
       "followLabel": "追问 · 如果队列元素是指针，入队复制了什么？",
       "follow": "队列里的元素如果是指针，复制的是指针值。提交前要写清缓冲区的归属、队列满时如何回收，以及消费者何时释放。"
@@ -503,7 +503,7 @@ window.practiceContent = {
       "title": "什么是优先级反转？互斥锁怎么缓解？",
       "topic": "FreeRTOS 与并发",
       "priority": true,
-      "answer": "低优先级 L 持锁，高优先级 H 阻塞等锁。中优先级 M 此时可抢占 L，间接延长 H 的等待。优先级继承临时提高 L 的优先级，帮助 L 尽早释放锁。还要控制持锁时间和加锁顺序。 [FreeRTOS 任务间协调](https://docs.aws.amazon.com/freertos/latest/userguide/inter-task-coordination.html)",
+      "answer": "**优先级反转是高优先级任务因等待低优先级任务释放资源而无法推进。互斥锁通过优先级继承临时抬高持锁任务的优先级，让它更快解锁。** 例如 H 等持锁的 L，M 又能抢占 L，H 就被 M 间接拖住。让 L 临时以 H 的优先级运行，可以减少 M 带来的等待。 [FreeRTOS 任务间协调](https://docs.aws.amazon.com/freertos/latest/userguide/inter-task-coordination.html)",
       "lesson": "**中优先级任务从来不碰这把锁，怎么会拖住最高优先级任务？**\n\n设低优先级 L 在写 I²C 配置，已经拿到总线互斥锁。高优先级 H 现在也需要 I²C，拿锁失败后进入阻塞。接着日志任务 M 就绪，M 的优先级比 L 高，可以先执行。H 虽然比 M 优先，但 H 正在等锁，调度器不会把 CPU 分给它。H 的等待链就变成「H 等 L 解锁，L 等 M 让出 CPU」。这就是图中看到的反转：M 间接延长了 H 的等待。\n\n**用下面的时间轴对比两轮。** 关闭优先级继承时，H 在第 1 拍等锁，M 连续使用第 2、3、4 拍，L 第 5 拍才恢复并解锁，H 第 6 拍拿到锁。开启后，H 阻塞时 L 临时继承 H 的优先级，L 第 2 拍就能完成临界区，H 第 3 拍拿锁。M 的工作还在，只是等到锁不再影响 H 的时候再做。这些拍数用来对比调度顺序，实际等待取决于负载和抢占。 [FreeRTOS 互斥锁与优先级继承](https://www.freertos.org/Documentation/02-Kernel/02-Kernel-features/02-Queues-mutexes-and-semaphores/04-Mutexes)\n\n**别只测平均时延。** 在 H 请求锁与拿到锁的位置打时间戳，同时保持 M 的日志负载一致，对比两种配置的最长等待时间。若 L 持锁等一个慢外设，即使 L 优先了，硬件也未必更快完成，这段持锁时间还需要单独优化。\n\n```text\nL 持锁 → H 阻塞 → L 临时升优先级 → L 解锁 → H 运行\n```",
       "followLabel": "追问 · 有了优先级继承，还要管持锁时间和加锁顺序吗？",
       "follow": "持锁期间等待慢速 I/O 会扩大阻塞时间。优先级继承也无法消除两个任务互等对方锁造成的死锁。"
@@ -513,7 +513,7 @@ window.practiceContent = {
       "title": "为什么 `FromISR` 版本也受中断优先级限制？",
       "topic": "FreeRTOS 与并发",
       "priority": true,
-      "answer": "以常见支持 `BASEPRI` 的 Cortex-M FreeRTOS 移植为例，内核临界区只屏蔽一部分中断。紧迫度过高的 ISR 可能在内核维护共享状态时进入，因此调用 `FromISR` 接口仍需满足移植层的优先级门槛。Cortex-M 的优先级数值越小通常越紧迫，比较时先确认寄存器编码和库接口是否使用同一种表示。 [FreeRTOS Cortex-M 中断优先级](https://html.freertos.org/Documentation/02-Kernel/03-Supported-devices/04-Demos/ARM-Cortex/RTOS-Cortex-M3-M4)",
+      "answer": "**在采用 `BASEPRI` 的 FreeRTOS Cortex-M 移植上，`FromISR` 仍要访问受临界区保护的内核对象，因此只能从该临界区能屏蔽的中断调用。** 更紧迫的 IRQ 可以抢占内核临界区，可能看到队列更新到一半的状态。对照移植层门槛配置这类 IRQ，注意同一编码下数值越小，中断越紧迫。 [FreeRTOS Cortex-M 中断优先级](https://html.freertos.org/Documentation/02-Kernel/03-Supported-devices/04-Demos/ARM-Cortex/RTOS-Cortex-M3-M4)",
       "lesson": "**函数名都写了 `FromISR`，为什么高紧迫度的 UART 中断照样可能触发断言？**\n\n想象任务在往队列提交一项数据：数据要先写入队列槽，后续还要更新队列状态和等待者。若另一个执行流在事务只完成一半时也开始操作同一个内核对象，可能看到不一致的状态。FreeRTOS 的常见 Cortex-M 移植在这类短临界区用 `BASEPRI` 暂时挡住会访问内核的中断。优先级更紧迫的硬件中断可以穿过这道屏蔽线，因此这类中断必须避免调用内核 API，才能让临界区的保护成立。 [FreeRTOS Cortex-M 中断优先级](https://html.freertos.org/Documentation/02-Kernel/03-Supported-devices/04-Demos/ARM-Cortex/RTOS-Cortex-M3-M4)\n\n**拿例子对照。** 假设移植层在与 NVIC 配置统一的未移位表示下，允许优先级数字为 `5` 及更大的 IRQ 调用 ISR 版 API。UART 配成 `6` 时，队列更新过程中会被屏蔽，临界区结束后才执行。如果 UART 配成 `3`，它比门槛更紧迫，能在更新过程中插入。因而「更紧急」和「可以安全访问队列」需要分别判断。\n\n**怎么验证？** 核对生效的 NVIC 优先级、优先级分组和 RTOS 门槛表示，再看工程是否启用了 `configASSERT`。不要把移位后的寄存器数值直接与未移位的配置数字比较。若必须让某个 ISR 保持门槛之外的高紧迫度，让它先完成硬件时间关键动作，通过明确的交接机制交给允许访问内核的执行上下文。\n\n```text\n内核正在修改队列 [状态尚未完整]\n高紧迫 ISR 如果此刻插入 → 可能同时修改同一对象\n```",
       "followLabel": "追问 · ISR 唤醒高优先级任务后，什么时候切换？",
       "follow": "如果 ISR 唤醒了更高优先级任务，由移植层的中断退出机制在适当时机请求切换。"
@@ -523,7 +523,7 @@ window.practiceContent = {
       "title": "`vTaskDelay` 和 `xTaskDelayUntil` 有什么区别？",
       "topic": "FreeRTOS 与并发",
       "priority": false,
-      "answer": "前者从调用时刻算相对延迟，循环执行时间会影响周期。后者按上次计划唤醒时刻推进，适合周期采样。到达计划时刻只表示任务能重新就绪，实际开始运行仍受中断、其他任务和 Tick 粒度影响。发生超期时还要明确是补做还是跳过。 [FreeRTOS xTaskDelayUntil](https://www.freertos.org/Documentation/02-Kernel/04-API-references/02-Task-control/03-xTaskDelayUntil)",
+      "answer": "**`vTaskDelay` 从当前调用时刻往后等，`xTaskDelayUntil` 从上一次计划唤醒时刻加固定周期。** 前一种写在循环末尾时，处理用时也会算进实际周期。后一种可保持周期基准，适合周期采样。到期时任务变为就绪，实际运行时刻仍取决于调度。 [FreeRTOS xTaskDelayUntil](https://www.freertos.org/Documentation/02-Kernel/04-API-references/02-Task-control/03-xTaskDelayUntil)",
       "lesson": "**明明写的是「延时 100 ms」，为什么采样的启动间隔量出来是 120 ms？**\n\n如图假设 0 ms 开始采样，读传感器和处理用了 20 ms。若处理结束才调用 `vTaskDelay` 延时 100 ms，下一轮从 120 ms 开始，接下来的开始时刻是 240 ms。第二轮处理若变成 35 ms，下一次就变成 255 ms。处理时间一并加进了实际间隔，所以一轮比一轮偏。\n\n**把目标时刻固定在一条时间轴上。** 使用 `xTaskDelayUntil` 时，按上一次计划唤醒时刻加周期来计算下一次。第一轮仍然 20 ms 结束，但下一次目标是 100 ms，只等剩下约 80 ms。第二轮即使花 35 ms，也仍以 200 ms 为目标。如果一轮已经做到了 210 ms，200 ms 的目标已错过，调用可能不阻塞。当追上计划时，才再次等待未来的目标时刻。目标是可恢复就绪的时刻，别把它当成一定会在那一刻取得 CPU 的保证。 [FreeRTOS xTaskDelayUntil](https://www.freertos.org/Documentation/02-Kernel/04-API-references/02-Task-control/03-xTaskDelayUntil)\n\n**怎么验证？** 记录每轮开始时刻，让处理中故意有一轮耗时更长。比较后续各轮是否仍接近 `100、200、300 ms` 的计划基准。若采样对抖动敏感，分别看真正硬件触发的时刻与任务开始处理的时刻。\n\n```text\n相对延时：0 ───── 120 ───── 240\n相位计划：0 ─── 100 ─── 200（实际执行可能被推迟）\n```",
       "followLabel": "追问 · 如果要求 ADC 精确地每 1 ms 采样呢？",
       "follow": "如果必须让 ADC 精确地每 1 ms 采样，可考虑硬件定时器触发 ADC，任务在数据就绪后处理。"
@@ -533,7 +533,7 @@ window.practiceContent = {
       "title": "运行一段时间后任务偶发崩溃，怎样验证是不是栈用完？",
       "topic": "FreeRTOS 与并发",
       "priority": false,
-      "answer": "先保存故障现场和出问题的任务，查看任务栈余量和溢出检测信息，再用最深调用路径、格式化日志和实际负载复测。检查统计指标的单位，以及平台上中断在哪个栈运行。栈余量只反映已覆盖的执行路径。 [FreeRTOS 栈余量说明](https://html.freertos.org/Documentation/02-Kernel/04-API-references/03-Task-utilities/04-uxTaskGetStackHighWaterMark)",
+      "answer": "**复现故障时，核对出事任务的栈指针、栈边界和溢出检测记录，再用栈余量定位是哪条路径把栈用深了。** 用正常负载和异常路径各测一次，关注最小余量及单位。仅有余量偏低或增大栈后不再崩溃，还要排查越界写等其他原因。 [FreeRTOS 栈余量说明](https://html.freertos.org/Documentation/02-Kernel/04-API-references/03-Task-utilities/04-uxTaskGetStackHighWaterMark)",
       "lesson": "**为什么设备平时能跑几天，断开传感器后却一进错误处理就崩？**\n\n任务栈用量取决于同一时刻还没返回的函数及其局部对象。正常路径也许是「任务入口 → 读传感器 → 返回」，而超时路径可能是「读传感器 → 构造错误记录 → 格式化日志 → 驱动输出」。上层调用还没出栈，下层又压入保存的寄存器和局部空间。若这条路径比平时深很多，也可能只有这一支路踩到栈边界。\n\n**把证据换算成实际余量。** 假设该任务分配了 256 个栈元素，目标移植的栈元素为 4 字节。正常负载下，FreeRTOS 的栈余量统计是 80 个元素，也就是 320 字节。复现超时后只剩 5 个元素，即 20 字节。这个变化指向异常路径，要再跟故障现场、栈边界和实际调用链对照。高水位观测依赖测试走过哪些路径，也可能没反映某些预留但未写到的栈空间，别把一次跑出来的数字当作严格上界。 [FreeRTOS 栈余量说明](https://html.freertos.org/Documentation/02-Kernel/04-API-references/03-Task-utilities/04-uxTaskGetStackHighWaterMark)\n\n**验证是哪种破坏。** 在条件允许时同时保存故障任务、SP 和回溯，再用相同超时次数复现。若逐步裁掉最深一层日志后，最小余量上升且栈边界异常消失，有了更直接的证据。若改大栈才让现象消失，也要继续查数组越界，因为扩容可能只是改变了被覆盖的位置。\n\n```text\n任务入口 → 读传感器 → 报错格式化 → 深调用 → 栈余量下降\n```",
       "followLabel": "追问 · 把栈改大后不再崩溃，能直接确定根因吗？",
       "follow": "仅把栈调大后现象消失，还需要检查是否存在越界写或生命周期错误。"
@@ -543,7 +543,7 @@ window.practiceContent = {
       "title": "Central / Peripheral 和 GATT Client / Server 是一回事吗？",
       "topic": "BLE 与智能家居设备端",
       "priority": false,
-      "answer": "Central / Peripheral 描述连接角色，Client / Server 描述谁发起属性访问以及谁提供属性数据库。手机作为 Central 连接 MG24 后，常作为 Client 读取 MG24 的 GATT Server。连接角色本身并不规定 GATT 角色。 [Silicon Labs GATT 角色](https://docs.silabs.com/bluetooth/10.0.0/bluetooth-gatt/gatt-server-client-roles)",
+      "answer": "**这是两套独立的角色。** 在一条 BLE 连接里，Central 发起连接，Peripheral 接受连接。在一次 GATT 操作里，Client 请求读写或订阅，Server 提供属性数据库。手机作为 Central 连上 MG24 后，可以作为 Client 读板上的特征，MG24 也能在同一连接上作为 Client 读手机提供的特征。 [Bluetooth SIG GATT 角色](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core-62/out/en/host/generic-attribute-profile--gatt-.html)",
       "lesson": "**把连接角色和访问角色分开画**\n\n用手机里的 nRF Connect 连一块 MG24，手机发起连接，所以它在这条链路上是 Central。随后你在手机上点开设备的采样服务，按下 Read，这一次手机发起属性读取，所以它同时是 GATT Client。\n\n图里要沿两条关系分别看。连接那条线回答谁发起连接，属性那条线回答谁访问数据库。读周期时，手机 Client 发读取请求，MG24 Server 用自己的属性数据库回应。服务器主动发送通知后，手机仍是使用该数据库的 Client，并不会因为数据方向变了而交换角色。\n\n反过来，如果开发板实现了对手机 GATT 服务的访问，在同一条连接上也可以由板子发送属性读取请求。此时针对那次访问，开发板是 Client，手机是 Server。角色是否实际可用要看两端实现和配置。\n\n复盘时只给自己两个动作：「手机发起连接」「板子读取手机里的特征」。先分别说出两套角色，再解释为什么不能仅根据读请求方向判断 Central。\n\n```text\n连接：手机 Central → MG24 Peripheral\n属性：手机 Client  → MG24 Server\n```",
       "followLabel": "追问 · 手机显示已连接就能认定业务功能正常吗？",
       "follow": "已连接只能说明连接建立。应用还需要检查服务发现、特征访问和实际收发。"
@@ -553,7 +553,7 @@ window.practiceContent = {
       "title": "Service、Characteristic、Value、UUID 和 handle 怎么区分？",
       "topic": "BLE 与智能家居设备端",
       "priority": true,
-      "answer": "Service 对相关功能分组。Characteristic 包含声明、值属性和可选描述符，实际载荷在 Value 里。UUID 表示服务或属性的类型，handle 标识当前服务器数据库里的一条属性记录。GATT 规定服务和特征的组织及使用方式，ATT 承载读写等属性操作。 [Bluetooth SIG GATT 规范](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core-62/out/en/host/generic-attribute-profile--gatt-.html)",
+      "answer": "**Service 是功能分组，Characteristic 是服务中的一个数据项，Value 是该项实际读写的内容。** 特征由声明、值属性和可选描述符构成。**UUID 标识类型，handle 定位当前服务器数据库中的一条属性记录。** 客户端用 UUID 识别要找的服务或特征，再用发现得到的值句柄读取具体内容。 [Bluetooth SIG GATT 规范](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core-62/out/en/host/generic-attribute-profile--gatt-.html)",
       "lesson": "**从服务找到真正的值**\n\n假设一块设备有温度采样和电量上报。客户端先看到 `Sampling Service`，展开才看到 `Sample Period`。把它想成入口、说明、内容三层：服务把相关功能放在一起，特征声明告诉客户端类型和可读写属性，真正存周期字节的是独立的值属性。\n\n图中周期是 200 ms，协议规定两字节小端，所以值属性的载荷是 `C8 00`。UUID 帮客户端识别这是什么类型的服务或特征，句柄定位当前数据库中的具体属性。读值时客户端需要用值属性的句柄，读取特征声明的句柄得到的是声明信息。\n\n这也解释了为什么打印了正确 UUID，客户端仍可能读错。如果改过固件的属性布局，旧句柄未必还指向原属性。应按产品的服务发现和缓存策略处理数据库变化，并结合实际读请求中的句柄与回包检查。\n\n复盘时试着自己画 `Service → Characteristic → Value`，在「发现目标」旁标 UUID，在「读取这个实例」旁标 handle，并把 `C8 00` 写在 Value 旁边。\n\n```text\nSampling Service\n└─ Sample Period\n   ├─ 声明：类型与属性信息\n   └─ 值属性：周期的编码字节\n```",
       "followLabel": "追问 · 以 Sample Period 为例，服务、特征和值分别是什么？",
       "follow": "例如 `Sampling Service` 里放一个 `Sample Period` 特征，周期字节存于其值属性。两字节周期的字节序由应用协议约定。"
@@ -563,28 +563,28 @@ window.practiceContent = {
       "title": "Notify 和 Indicate 有什么区别？手机收不到通知查什么？",
       "topic": "BLE 与智能家居设备端",
       "priority": false,
-      "answer": "两者都由服务器主动发送。Notify 不要求 ATT 层的确认，Indicate 要客户侧返回 ATT 确认。确认只表示 ATT 层接收，不代表手机业务逻辑已处理。收不到通知时，先查特征属性、客户端是否通过 CCCD 启用对应方式、连接和特征是否正确，以及发送调用的返回状态。 [Silicon Labs GATT 交互流程](https://docs.silabs.com/bluetooth/8.3.0/bluetooth-gatt/gatt-flowcharts)",
+      "answer": "**Notify 和 Indicate 都由服务端推送。Notify 发完无需等 ATT 确认，Indicate 要客户端返回确认，同一 ATT 通道才能继续发下一条 Indicate。** 这个确认只说明 ATT 收到。**手机收不到时，先核对特征是否支持这种方式、当前连接的 CCCD 是否启用了它，再检查服务端实际发送时用的连接、值句柄和返回状态。** [Silicon Labs GATT 交互流程](https://docs.silabs.com/bluetooth/8.3.0/bluetooth-gatt/gatt-flowcharts)",
       "lesson": "**两种确认各回答什么**\n\n假设设备上报温度，手机要先告诉设备它对这个值的更新感兴趣。它通过该特征的 CCCD 开启 Notify 或 Indicate。设备改了自己的特征值之后，仍需要按产品的发送逻辑把更新发出去。\n\nNotify 会直接推送值，ATT 层不再要求手机回确认。Indicate 发送一个值后等待客户端的 ATT 确认，再继续在同一条 ATT 通道上发送下一次 Indicate。交互图里选择 Indicate，发送一次后先不确认，观察第二次为什么要等待。 [Bluetooth ATT 规范](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core-54/out/en/host/attribute-protocol--att-.html)\n\n如果业务是「插座必须确认已经断开」，即使客户端确认收到了那条 Indicate，也只能说明 ATT 消息被确认，仍要由相应角色提供确认实际状态的业务机制。反过来，周期温度上报若能接受旧样本被新样本覆盖，Notify 的交互负担更低。\n\n遇到「已连上但没通知」，沿顺序检查当前连接、特征的 Notify 属性、CCCD 状态、实际发送的句柄和调用返回值。用读取同一特征确认其值是否更新，也能把取值问题和主动发送问题分开。\n\n```text\nNotify  ：Server ── 值 ──→ Client\nIndicate：Server ── 值 ──→ Client ── ATT 确认 ──→ Server\n```",
       "followLabel": "追问 · 仅更新本地特征值，手机就会收到通知吗？",
-      "follow": "还要区分本地更新特征值和主动发送通知，写入本地 GATT 数据库通常不会自动发通知。"
+      "follow": "通常不会。更新本地值会影响后续读取，要让已订阅的手机收到通知，服务端还要按栈的接口主动发送。 [Silicon Labs 特征值类型](https://docs.silabs.com/bluetooth/latest/bluetooth-gatt/characteristics-value-types)"
     },
     {
       "id": "24",
       "title": "手机通过 BLE 修改采样周期，固件怎么组织？",
       "topic": "BLE 与智能家居设备端",
       "priority": true,
-      "answer": "例如协议定义两字节小端周期，BLE 回调识别目标特征并验证长度、取值和访问权限。若使用应用负责存储的特征，有响应的读写请求需要由应用按栈的约定回应。校验通过后，将配置更新消息交给拥有采样状态的任务，由它决定何时生效。协议要明确响应成功代表配置已接收还是已生效。 [Silicon Labs 特征值类型](https://docs.silabs.com/bluetooth/latest/bluetooth-gatt/characteristics-value-types)",
+      "answer": "**BLE 回调负责接收、校验和投递设置请求，采样任务负责修改周期并重新安排下次唤醒。** 回调检查目标特征、写入权限、长度和取值，再把解码后的周期交给采样任务。对需要应用回应的写请求，按 BLE 栈要求返回结果，并约定成功表示已接收还是已生效。这样只有采样任务管理周期与定时基准，切换时机能从任务执行顺序推出来。 [Silicon Labs 特征值类型](https://docs.silabs.com/bluetooth/latest/bluetooth-gatt/characteristics-value-types)",
       "lesson": "**用周期修改把任务职责串起来**\n\n例如当前采样周期是 1000 ms，手机要改成 500 ms。按练习约定它写入两字节 `F4 01`，低字节在前。BLE 回调先检查特征是不是 `Sample Period`、长度是不是 2、解出的 500 是否符合设备范围，然后把一个值为 500 的更新事件交给采样任务。\n\n为什么不在回调中直接改所有对象？采样任务可能正在等待旧的下一次唤醒，也可能正在取一组数据。让采样任务独自拥有周期和定时基准，可以清楚定义何时切换。比如「处理到设置事件时，按新周期重新安排下一次采样」，实际时刻便能从这一个任务的日志推出来。\n\n写入响应的语义也要先约定。如果表示成功入队，则队列满时要报告失败，客户端收到响应后也可能有一小段时间读到旧配置。如果表示已经应用，则需要等应用侧结果或另行上报生效状态，同时遵守实际 BLE 栈对响应时限的要求。\n\n验证时先测合法的 `F4 01`，再测一字节数据和超范围值。抓手机写入、配置事件消费、下一次采样三处时间戳，确认错误请求没有改变采样节奏。\n\n```text\n手机写入 → 回调校验 → 队列 → 采样任务应用 → 可选上报\n```",
       "followLabel": "追问 · 如果设置值还要写入 Flash，怎么处理失败？",
-      "follow": "需要持久化时，继续说明队列满、写入失败、掉电后恢复默认值或旧值时如何反馈。"
+      "follow": "把运行状态和保存状态分别反馈。若写 Flash 失败，报告未保存并保留上次有效记录。产品可以允许新周期暂时在 RAM 生效，或要求先保存成功再生效。前一种方案在重启后应恢复上次保存的周期，后一种方案要在保存失败后继续使用原周期。"
     },
     {
       "id": "25",
       "title": "Cortex-M 进 HardFault 后，先看什么？",
       "topic": "故障定位与系统设计",
       "priority": true,
-      "answer": "先保留故障现场。根据异常返回信息定位异常栈帧，取出 PC、LR、xPSR，再用对应版本的 ELF 和反汇编定位指令。在提供相应故障寄存器的内核上，结合 CFSR、HFSR 和地址有效位判断是否有有效的 BFAR 或 MMFAR。查对应指针、栈边界和发生故障前的事件。 [Arm 故障分析应用笔记](https://www.keil.com/appnotes/files/apnt209.pdf)",
-      "lesson": "**先用故障现场把范围缩到一条指令**\n\n假设设备正常采样几小时后突然进了 HardFault。继续单步或复位，很可能找不到触发时刻的现场。首先用调试器断在故障入口，或者让故障处理代码保存异常栈帧和故障状态。\n\n用异常返回信息找到当时使用的栈，再从异常栈帧取出 PC 和 LR。拿与板子当前固件完全匹配的 ELF 看保存的 PC 对应哪条指令。比如对应一条通过指针读取字段的加载指令，就继续看保存的基址寄存器及指令偏移，算出它尝试读的地址。\n\n如果支持相关故障状态寄存器，再看地址有效位。若状态指向精确的数据总线错误且报告了有效故障地址，可把那一地址和反汇编算出的地址对照。若记录的是不精确写故障，故障可能异步上报，保存的 PC 未必就是发起写入的指令，此时要追之前的外设访问和写缓冲相关路径。\n\n复盘时能把证据顺序说出来：故障帧定位指令，寄存器算出访问，状态位判断地址和时序是否可信。先区分非法指针、失效外设资源和更早的越界写，再改代码。\n\n```text\n异常栈帧 → PC → 对应反汇编 → 检查地址与寄存器\n```",
+      "answer": "**先在复位前保存异常栈帧中的 PC、LR、xPSR，以及内核支持的故障状态寄存器。** 用同版 ELF 把保存的 PC 对回指令，再结合故障类型判断是精确访问错误、延后上报的写错误，还是进入异常时就发生了问题。只有状态位表明地址有效时，才使用 BFAR 或 MMFAR 的地址。 [Arm 故障分析应用笔记](https://www.keil.com/appnotes/files/apnt209.pdf)",
+      "lesson": "**先区分异常处理程序的位置和出事前的位置**\n\n假设设备正常采样几小时后突然进了 HardFault。继续单步或复位，很可能找不到触发时刻的现场。首先用调试器断在故障入口，或者让故障处理代码保存异常栈帧和故障状态。\n\n调试器此时显示的当前 PC 可能已经在 HardFault 处理函数里。要找出事前的位置，应根据异常返回信息定位正确的栈，再读栈帧保存的 PC；若故障状态表明入栈本身失败，则先验证栈帧能否使用。拿与板子固件匹配的 ELF 查反汇编，例如保存的 PC 对应 `ldr r1, [r0, #4]`，而栈帧里的 `r0=0`，这条指令试图访问地址 `0x00000004`。\n\n如果支持相关故障状态寄存器，再看地址有效位。若状态指向精确的数据总线错误且报告了有效故障地址，可把那一地址和反汇编算出的地址对照。若记录的是不精确写故障，故障可能异步上报，保存的 PC 未必就是发起写入的指令，此时要追之前的外设访问和写缓冲相关路径。\n\n复盘时能把证据顺序说出来：故障帧定位指令，寄存器算出访问，状态位判断地址和时序是否可信。先区分非法指针、失效外设资源和更早的越界写，再改代码。\n\n```text\n异常栈帧 → PC → 对应反汇编 → 检查地址与寄存器\n```",
       "followLabel": "追问 · 保存的 PC 一定指向引发故障的指令吗？",
       "follow": "总线写故障若是非精确上报，保存的 PC 可能指向后续指令。结合故障类型和最近的外设操作缩小范围。"
     },
@@ -593,8 +593,8 @@ window.practiceContent = {
       "title": "设备偶发重启，怎样区分看门狗、供电和软件重启？",
       "topic": "故障定位与系统设计",
       "priority": false,
-      "answer": "启动早期读取并保存复位原因，按芯片规定清除标志。记录固件版本、故障现场和关键任务最近的进度。用电源波形确认是否有电压跌落，并与事件日志对时。看门狗只由确认关键任务仍有进展的监督逻辑喂狗。",
-      "lesson": "**复位后要保留能区分前因的证据**\n\n设备晚上重启，第二天只看到一条新的启动日志。这条日志只能证明它重新启动过。假设候选原因有供电下跌、软件主动复位和看门狗：三者都能出现相同的启动日志，却要完全不同的修复。\n\n启动很早读取并记录芯片的复位标志，再按手册规定清除。为看门狗排查准备一份前次运行的任务进度，例如串口最后消费的序号、采样任务最后一次完成的时间。能保留哪些状态取决于复位类型和存储介质，普通 RAM 的内容不能假定在掉电后仍在。\n\n如果看到看门狗复位，再问为什么喂狗停止。监督任务可检查关键任务是否持续推进，而不是看到系统里有某个任务仍然活着就喂狗。如果怀疑供电，用波形捕获重启附近的电压并和复位标志、时序一起看。\n\n验证时分别主动触发一个已知的软件复位、模拟关键任务卡死、在安全台架上观察掉电重启。先确认诊断链能把三种场景区分开，再用它追偶发故障。\n\n```text\n异常发生 → 保留进度／现场 → 复位 → 启动读取原因\n```",
+      "answer": "**启动时先读复位原因寄存器，再用对应证据确认发生了什么。** 看门狗标志对应喂狗超时，继续查关键任务是否停止推进。欠压或上电标志结合电源波形判断供电问题。软件复位标志要和复位前主动写入的原因记录对照。标志可能同时置位或累计，读取后按目标芯片的规定清除。 [Silicon Labs 复位原因说明](https://docs.silabs.com/gecko-platform/4.4.4/platform-emlib-efr32xg24/rmu)",
+      "lesson": "**复位后要保留能区分前因的证据**\n\n设备晚上重启，第二天只看到一条新的启动日志。这条日志只能证明它重新启动过。假设候选原因有供电下跌、软件主动复位和看门狗：三者都能出现相同的启动日志，却要完全不同的修复。\n\n启动很早读取并记录芯片的复位标志，再按手册规定清除。为看门狗排查准备一份前次运行的任务进度，例如串口最后消费的序号、采样任务最后一次完成的时间。能保留哪些状态取决于复位类型和存储介质，普通 RAM 的内容不能假定在掉电后仍在。\n\n同样是「设备复位」，看门狗标志说明超时触发了重启，还需要看最后一次任务进度才能回答为什么超时。欠压标志要结合电压跌落发生的时刻。软件复位标志只能说明芯片收到了软件请求，要区分用户主动重启和故障处理中的重启，需要请求方提前记录理由。\n\n验证时分别主动触发一个已知的软件复位、模拟关键任务卡死、在安全台架上观察掉电重启。先确认诊断链能把三种场景区分开，再用它追偶发故障。\n\n```text\n异常发生 → 保留进度／现场 → 复位 → 启动读取原因\n```",
       "followLabel": "追问 · 为什么要由一个监督逻辑集中决定是否喂狗？",
       "follow": "如果各个任务能随意喂狗，一个正常任务可能掩盖其他关键任务卡死。故障注入时验证卡死确实会触发恢复。"
     },
@@ -603,7 +603,7 @@ window.practiceContent = {
       "title": "串口几小时才丢一次帧，你怎样定位？",
       "topic": "故障定位与系统设计",
       "priority": true,
-      "answer": "先把丢失位置缩小到线路、搬运、队列和解析这几段。分别加 UART 错误计数、DMA 进度、队列满计数、帧校验失败和帧序号；用时间戳关联同一次异常。针对高负载、长临界区和连续帧做复现，修改后比较同样负载下的结果。",
+      "answer": "**给帧加序号和时间戳，从线上数据一路对照 UART、DMA／FIFO 和解析结果，找出帧第一次消失的位置。** 线上有帧但 FIFO 满计数增加，就查消费延迟和缓冲区容量。FIFO 里的原始数据完整但解析器报错，就重放这段数据查分帧、长度和校验。修复后用相同的突发流量和任务负载复测。",
       "lesson": "**计数器分段能定位第一次丢失的位置**\n\n假设采集端发现应用收到帧 10 和 12，少了 11。第一反应可能是改解析逻辑，但这时候还不知道 11 是没到线、在 DMA 或 FIFO 丢失，还是被解析器拒绝。\n\n用同一个时间基准做分段观测。线上抓包显示 10、11、12 都存在，UART 错误计数不变，FIFO 满计数恰好在帧 11 到来时增加。如果同时看到消费任务被长临界区推迟，那么问题已经缩在搬运到消费这段，先验证缓冲区容量和最坏消费间隔。\n\n换一种情况，FIFO 没满，记录下来的原始字节也完整，但校验失败增加。此时拿这些原始字节重放给解析器，检查切帧逻辑。重放时如果拆成不同的块就出现问题，应定位块边界处理，数据在串口线上可能完全正确。\n\n复测要用相同突发长度和调度负载。现场可以留计数和少量最近事件，避免大量日志改变时序后把问题掩盖掉。\n\n```text\n线路序号 → UART 错误 → DMA 进度 → FIFO 满 → 解析校验\n```",
       "followLabel": "追问 · 如果加日志后问题消失，下一步怎么做？",
       "follow": "日志本身可能改变时序。现场可以先保留计数和最近少量事件，异常后再导出。"
@@ -613,8 +613,8 @@ window.practiceContent = {
       "title": "配置写 Flash 时突然断电，怎样避免两份数据都坏掉？",
       "topic": "故障定位与系统设计",
       "priority": false,
-      "answer": "可以使用两个独立擦除单元，保留上一条已提交记录，在另一处写新记录。记录包含版本、序号、长度、数据和完整性校验。全部写完并确认后，按 Flash 编程粒度写入提交标记。启动时只选择完整且已提交的最新记录。",
-      "lesson": "**不要擦掉最后一份可用记录**\n\n想象 Flash 里只存一个地址配置。更新前只能擦除旧页，然后才能写新配置。若电源刚好在擦除完成时断开，重启时既没有旧配置也没有新配置。\n\n改成两个独立擦除区域。A 中已经提交版本 7；开始保存版本 8 时先向 B 写头部和数据。若中途掉电，B 可能留下不完整内容，但 A 仍有效。B 校验通过后再按设备允许的程序粒度写提交标记；到了这一步，重启才允许选版本 8。\n\n启动时要用完整性检查和提交状态一起判断。只看到较大的序号还不够，因为序号可能先于内容被写入。如果两份都有效，再根据版本和序号规则选最新。旧区域回收要等新记录可用。也要为 Flash 寿命、对齐和重复写入限制留出设计空间。 [ST EEPROM 模拟与掉电恢复](https://www.st.com/resource/en/application_note/dm00311483.pdf)\n\n把掉电测试放在每个阶段：写新页前、写头后、写载荷一半、提交后、清理旧页时。每次重启都应得到一份完整的已提交配置。\n\n```text\n旧记录有效 → 写新数据 → 校验 → 写提交标志 → 可回收旧记录\n```",
+      "answer": "**用两个独立擦除单元，保证新记录完成提交前始终留着一份已验证的旧记录。** 新记录先写序号、长度、数据和完整性校验，随后按器件允许的编程方式写提交标记。启动只选择完整、已提交的最新记录。只有新记录可恢复后才回收旧区域。 [ST EEPROM 模拟与掉电恢复](https://www.st.com/resource/en/application_note/dm00311483.pdf)",
+      "lesson": "**不要擦掉最后一份可用记录**\n\n假设设计成每次都在唯一的擦除单元里覆盖原地址配置，并且新位模式需要先擦除。若刚擦掉旧记录就断电，重启时两份都用不了。换成独立擦除单元后，擦除新区不会连带擦掉上一份记录。\n\n改成两个独立擦除区域。A 中已经提交版本 7；开始保存版本 8 时先向 B 写头部和数据。若中途掉电，B 可能留下不完整内容，但 A 仍有效。B 校验通过后再按设备允许的程序粒度写提交标记；到了这一步，重启才允许选版本 8。\n\n启动时要用完整性检查和提交状态一起判断。只看到较大的序号还不够，因为序号可能先于内容被写入。如果两份都有效，再根据版本和序号规则选最新。旧区域回收要等新记录可用。也要为 Flash 寿命、对齐和重复写入限制留出设计空间。 [ST EEPROM 模拟与掉电恢复](https://www.st.com/resource/en/application_note/dm00311483.pdf)\n\n把掉电测试放在每个阶段：写新页前、写头后、写载荷一半、提交后、清理旧页时。每次重启都应得到一份完整的已提交配置。\n\n```text\n旧记录有效 → 写新数据 → 校验 → 写提交标志 → 可回收旧记录\n```",
       "followLabel": "追问 · 如何验证掉电恢复设计？",
       "follow": "要验证写数据前、写一半、写提交标记和擦除旧记录时掉电的结果。校验用于发现损坏，还要考虑寿命和序号回绕。"
     },
@@ -623,8 +623,8 @@ window.practiceContent = {
       "title": "按键和 BLE 同时控制一盏灯，怎样保证状态一致？",
       "topic": "故障定位与系统设计",
       "priority": true,
-      "answer": "让按键消抖和 BLE 回调分别产生事件，由同一个状态任务按既定顺序消费。任务计算新的设备状态，驱动硬件，并在需要时上报。把按键的翻转语义和远程命令的显式开关语义写清楚，定义队列满、重复命令和执行失败时的行为。",
-      "lesson": "**同样两条操作，交换顺序结果不同**\n\n灯初始灭。按键事件代表「把现在的状态翻转」，BLE 的远程 OFF 代表「把状态明确设为灭」。这两个操作语义不同，所以谁先执行真的会改变结果。\n\n先按键再 OFF，是灭 → 亮 → 灭；先 OFF 再按键，是灭 → 灭 → 亮。如果按键回调和 BLE 回调都直接写状态，甚至可能读到不同的旧值。用同一个队列把两种事件按约定顺序交给状态任务，实际动作就能从事件顺序推导出来。\n\n唯一写灯状态的任务也应处理回执时机。比如远程 OFF 入队只能说明接收了请求，真正的灯灭或硬件异常应在消费事件后确认。队列满时，事件是丢弃、重试还是覆盖，要按产品要求做明确选择。\n\n复盘时用两条事件序列做测试，并记录入队、出队和写 GPIO 的时间戳。断言结果不同，才能证明队列保留了影响状态的顺序。\n\n```text\n灭 → 翻转 → 亮 → 远程关 → 灭\n灭 → 远程关 → 灭 → 翻转 → 亮\n```",
+      "answer": "**让一个任务统一修改灯状态和驱动硬件，按键与 BLE 只负责投递命令。** 任务按约定的顺序消费事件，执行后更新状态并上报结果。按键的翻转和远程的开关要定义清楚，队列满、重复命令和硬件执行失败也要有明确反馈。",
+      "lesson": "**同样两条操作，交换顺序结果不同**\n\n灯初始灭。按键事件代表「把现在的状态翻转」，BLE 的远程 OFF 代表「把状态明确设为灭」。这两个操作语义不同，所以谁先执行真的会改变结果。\n\n先按键再 OFF，是灭 → 亮 → 灭；先 OFF 再按键，是灭 → 灭 → 亮。如果按键回调和 BLE 回调都直接写状态，甚至可能读到不同的旧值。用同一个队列把两种事件按约定顺序交给状态任务，实际动作就能从事件顺序推导出来。\n\n同一个任务还可以把状态更新与回执对应起来。比如远程 OFF 入队时报告「已接收」，消费并成功驱动 GPIO 后再报告「已执行」。如果硬件有独立状态反馈，可以继续核对灯是否真的熄灭。队列满时，事件是丢弃、重试还是覆盖，要按产品要求做明确选择。\n\n复盘时用两条事件序列做测试，并记录入队、出队和写 GPIO 的时间戳。断言结果不同，才能证明队列保留了影响状态的顺序。\n\n```text\n灭 → 翻转 → 亮 → 远程关 → 灭\n灭 → 远程关 → 灭 → 翻转 → 亮\n```",
       "followLabel": "追问 · 灯初始为灭，两种命令交换顺序，结果一定相同吗？",
       "follow": "可以拿两个顺序现场推演。灯初始为灭，按下之后远程关灯，结果灭。远程关灯之后按下，结果亮。"
     },
@@ -633,8 +633,8 @@ window.practiceContent = {
       "title": "怎么证明省电优化真的有效？",
       "topic": "故障定位与系统设计",
       "priority": false,
-      "answer": "先明确要测睡眠电流、唤醒峰值还是典型场景平均电流。固定供电、连接参数和业务负载，记录波形与唤醒时间点。逐段核对周期唤醒、外设时钟、通信窗口和 GPIO 状态，再以相同场景复测，同时检查响应延迟和丢包是否满足要求。",
-      "lesson": "**用波形面积看平均消耗**\n\n假设设备睡眠时仅 10 µA，活跃时约 10 mA。两版固件峰值和睡眠电流都相同，但一版每秒活跃 100 ms，另一版只活跃 10 ms。这两份示波器截图可能同样有尖峰，电池消耗却会差很多。\n\n按面积算：10 mA 持续 100 ms，光活跃部分就贡献约 1 mA 平均电流。缩到 10 ms 后，活跃部分约为 0.1 mA，再各自加上睡眠时间对应的贡献。所以除了量峰值，还要量每次唤醒有多长、一段时间里唤醒多少次。\n\n然后把峰值与实际事件对应，例如无线窗口、传感器读取和日志输出。如果改动是延长采样周期，必须把响应延迟和数据量一起检查。否则少消耗的电，很可能来自设备少做了用户期望的工作。\n\n验证时固定连接参数、业务负载与供电，从足够长的可比时间窗算平均值，再比较关键事件和服务指标。不同用例的平均值需要分别报告。\n\n```text\n电流：▁▁▁▇▇▁▁▁▁▇▇▁▁▁\n阶段：睡眠 → 活跃 → 睡眠 → 活跃 → 睡眠\n```",
+      "answer": "**在相同供电和业务条件下，比较优化前后每个完整周期的平均电流或完成相同工作的耗能，并确认功能和响应仍达标。** 测量窗口要同时覆盖睡眠和唤醒，并包含足够多的完整周期。睡眠电流、峰值和活跃时长用于解释哪部分把总耗能降了下来。",
+      "lesson": "**用波形面积看平均消耗**\n\n假设设备睡眠时仅 10 µA，活跃时约 10 mA。两版固件峰值和睡眠电流都相同，但一版每秒活跃 100 ms，另一版只活跃 10 ms。这两份示波器截图可能同样有尖峰，电池消耗却会差很多。\n\n把波形在一秒内的面积除以一秒，就是平均电流。活跃 100 ms 的版本为 `10 × 0.1 + 0.01 × 0.9 = 1.009 mA`，活跃 10 ms 的版本为 `10 × 0.01 + 0.01 × 0.99 = 0.1099 mA`。峰值相同，平均电流仍明显降低。如果两次供电电压不同，要用电压和电流一起计算耗能。\n\n然后把峰值与实际事件对应，例如无线窗口、传感器读取和日志输出。如果改动是延长采样周期，必须把响应延迟和数据量一起检查。否则少消耗的电，很可能来自设备少做了用户期望的工作。\n\n验证时固定连接参数、业务负载与供电，从足够长的可比时间窗算平均值，再比较关键事件和服务指标。不同用例的平均值需要分别报告。\n\n```text\n电流：▁▁▁▇▇▁▁▁▁▇▇▁▁▁\n阶段：睡眠 → 活跃 → 睡眠 → 活跃 → 睡眠\n```",
       "followLabel": "追问 · 如果以前的项目没有量化功耗，你会怎么回答？",
       "follow": "项目回答用自己的测量条件和数据。例如采样窗口、外设是否开启、连接是否持续。缺少实测数据时可以解释将如何验证。"
     },
@@ -643,8 +643,8 @@ window.practiceContent = {
       "title": "进程和线程有什么区别？线程各自有哪些资源？",
       "topic": "嵌入式 Linux",
       "priority": false,
-      "answer": "进程通常拥有各自的虚拟地址空间。一个进程内的线程共享地址空间和文件描述符等资源，各自有寄存器现场、栈和调度状态。线程栈位于共享地址空间，其他线程如果拿到有效指针，也可能访问里面的对象。",
-      "lesson": "**线程有自己的执行现场，但可以访问同一块内存**\n\n假设设备采集线程 A 读到 `25`，把局部变量 `sample` 的地址放进队列，上传线程 B 稍后取出来。同一进程的两个线程看到的是同一套地址。B 在对象仍有效、访问已妥善同步时，能顺着这个地址读到 A 栈上的 `25`。\n\n**一次看似能跑通的测试为什么会翻车？** 如果 B 能赶在 A 返回前处理，读到的是这次样本。可是一旦 B 被调度得晚，A 已经从采集函数返回，`sample` 的生命周期就结束了。指针可能还在原地，但同一段栈空间可能已经被下一次调用拿走。这个错误就可能表现为偶尔上传了上一帧甚至看似随机的数据。\n\n**自己设计一组对比。** 把队列元素改成样本值的副本，再假设 B 永远迟到一轮。此时 B 仍能读到这一轮提交的样本。如果 B 是另一个进程，连「同一个指针数值就指向同一对象」这个前提也不成立，需要显式传数据或建立共享内存。\n\n```text\n进程地址空间\n├─ 共享代码、堆和全局数据\n├─ 线程 A 的栈\n└─ 线程 B 的栈\n```",
+      "answer": "**进程划分资源和隔离边界，线程是进程内可独立调度的执行流。** 同一进程的线程共享虚拟地址空间和文件描述符等进程资源。每个线程有自己的栈、程序计数器、寄存器现场和调度状态，也能有自己的线程局部存储。线程栈仍在共享地址空间中，能否通过指针访问其中的对象还取决于对象生命周期和同步。",
+      "lesson": "**线程有自己的执行现场，但可以访问同一块内存**\n\n把资源和执行分开看。进程通常拥有一套地址映射，同一进程的线程都用这套映射查找对象。调度器可以单独暂停其中一个线程，所以每个线程还要保留自己的寄存器、栈指针和执行位置。画在同一个地址空间里的两块线程栈归不同线程使用，地址本身仍遵循同一套映射。\n\n假设设备采集线程 A 读到 `25`，把局部变量 `sample` 的地址放进队列，上传线程 B 稍后取出来。同一进程的两个线程看到的是同一套地址。B 在对象仍有效、访问已妥善同步时，能顺着这个地址读到 A 栈上的 `25`。\n\n**一次看似能跑通的测试为什么会翻车？** 如果 B 能赶在 A 返回前处理，读到的是这次样本。可是一旦 B 被调度得晚，A 已经从采集函数返回，`sample` 的生命周期就结束了。指针可能还在原地，但同一段栈空间可能已经被下一次调用拿走。这个错误就可能表现为偶尔上传了上一帧甚至看似随机的数据。\n\n**自己设计一组对比。** 把队列元素改成样本值的副本，再假设 B 永远迟到一轮。此时 B 仍能读到这一轮提交的样本。如果 B 是另一个进程，连「同一个指针数值就指向同一对象」这个前提也不成立，需要显式传数据或建立共享内存。\n\n```text\n进程地址空间\n├─ 共享代码、堆和全局数据\n├─ 线程 A 的栈\n└─ 线程 B 的栈\n```",
       "followLabel": "追问 · 把局部变量指针交给另一个线程会有什么风险？",
       "follow": "把局部对象地址交给其他线程时，必须保证原函数返回或复用对象之前，接收方已经用完。"
     },
@@ -653,8 +653,8 @@ window.practiceContent = {
       "title": "`read()` 能保证返回请求的所有字节吗？",
       "topic": "嵌入式 Linux",
       "priority": false,
-      "answer": "对正长度请求，返回正数表示实际读到的字节数，可能少于期望。对普通文件或管道，返回 0 通常表示 EOF。返回 -1 时检查 `errno`，例如 `EINTR` 可按业务要求重试，非阻塞 `EAGAIN` 应等待可读后继续。串口还要考虑终端配置的超时语义。 [Linux read(2)](https://man7.org/linux/man-pages/man2/read.2.html)",
-      "lesson": "**一次 read 对应的是当前可取的字节**\n\n例如串口协议的帧长固定为 8 字节。设备分两段发 `abc` 和 `defgh`，而你的应用在字节 `c` 到达后立刻调用读取。驱动在当前模式下允许先返回已有的 3 字节，`8` 只是给这次读取设了上限。内核也不知道你的应用把 8 个字节叫作一帧。\n\n**沿着图数下标。** 第一次返回 `3`，就只把 `buf[0..2]` 当有效数据，累计量 `used` 变为 3。第二次从 `buf + 3` 开始，最多请求剩余的 5 字节，读完才把 8 字节交给协议解析。要是第二次仍然写 `buf` 开头，`de` 就会盖住最早收到的 `ab`。\n\n**返回 0、暂时没数据和短读要分开处理。** 对于管道，写端都关掉且缓冲已读完时会见到 EOF。非阻塞描述符暂时读不到数据时，常见结果是 `EAGAIN`，此时已有的 3 字节应保留，等下次可读。串口还得按终端配置解释返回 0。复盘时把输入改成 `3 + 2 + 3` 三次到达，依次写出下一次读取起点。 [Linux read(2)](https://man7.org/linux/man-pages/man2/read.2.html)\n\n```text\n第一次：abc       ← 3 字节\n第二次：   defgh   ← 5 字节\n合并：  abcdefgh\n```",
+      "answer": "**不能。对正长度请求，`count` 是这次最多读取的字节数，返回的正数才是实际读到的字节数。** 例如缓冲区只有 3 字节可取时，请求 8 字节也可能先返回 3，应用根据返回值继续拼接。普通文件或管道读完时返回 0，非阻塞读暂时无数据时通常返回 `-1` 并设置 `EAGAIN`，串口还要按终端模式解释返回 0。 [Linux read(2)](https://man7.org/linux/man-pages/man2/read.2.html)",
+      "lesson": "**read 的长度参数只是上限**\n\n例如串口协议的帧长固定为 8 字节。设备分两段发 `abc` 和 `defgh`，而你的应用在字节 `c` 到达后立刻调用读取。驱动在当前模式下允许先返回已有的 3 字节，`8` 只是给这次读取设了上限。内核也不知道你的应用把 8 个字节叫作一帧。\n\n**沿着图数下标。** 第一次返回 `3`，就只把 `buf[0..2]` 当有效数据，累计量 `used` 变为 3。第二次从 `buf + 3` 开始，最多请求剩余的 5 字节，读完才把 8 字节交给协议解析。要是第二次仍然写 `buf` 开头，`de` 就会盖住最早收到的 `ab`。\n\n**返回 0、暂时没数据和短读要分开处理。** 对于管道，写端都关掉且缓冲已读完时会见到 EOF。非阻塞描述符暂时读不到数据时，常见结果是 `EAGAIN`，此时已有的 3 字节应保留，等下次可读。串口还得按终端配置解释返回 0。复盘时把输入改成 `3 + 2 + 3` 三次到达，依次写出下一次读取起点。 [Linux read(2)](https://man7.org/linux/man-pages/man2/read.2.html)\n\n```text\n第一次：abc       ← 3 字节\n第二次：   defgh   ← 5 字节\n合并：  abcdefgh\n```",
       "followLabel": "追问 · 收到半条协议消息时怎么处理？",
       "follow": "收到半个消息先保留已读数据，下一次从剩余位置继续按应用协议拼接。"
     },
@@ -663,7 +663,7 @@ window.practiceContent = {
       "title": "为什么条件变量要放在 `while` 里等待？",
       "topic": "嵌入式 Linux",
       "priority": false,
-      "answer": "条件变量用于提示共享状态可能变化。等待线程被唤醒并重新持有互斥锁时，条件可能已被其他线程消耗，也可能发生虚假唤醒，所以要在锁内重新判断条件。生产者也要用同一把锁更新谓词。",
+      "answer": "**因为被唤醒只说明应该重新检查条件，返回时不保证条件为真。** 等待期间互斥锁会释放。线程醒来重新拿到锁前，其他线程可能已经取走唯一的数据，等待本身也可能虚假唤醒。因此用 `while` 在同一把锁内检查队列非空等条件，条件仍不满足就继续等。 [POSIX 条件等待](https://man7.org/linux/man-pages/man3/pthread_cond_wait.3p.html)",
       "lesson": "**醒来时条件可能已经被别人消费**\n\n设接收队列初始为空，两个消费者 A、B 都在等。生产者在互斥锁内放入唯一的一条消息，广播唤醒。A 先重新拿到锁，把这一条取走后解锁。B 随后重新拿到锁，看见的队列已经是空的。\n\n**为什么第一次判断就不能管到底？** B 在入睡时会释放锁，让生产者能修改队列。返回时虽重新持有锁，唤醒这个动作只表示「可以再看一次队列」。若用 `if`，B 从等待返回后就直接执行取消息。把判断放进 `while (count == 0 && !closed)` 后，B 会拿着同一把锁重新读 `count`，为空就再次等待。这个写法也能处理虚假唤醒。 [POSIX 条件等待](https://man7.org/linux/man-pages/man3/pthread_cond_wait.3p.html)\n\n**把场景换成关闭空队列。** 此时 `count` 仍为 0，但 `closed` 为真，等待条件不再满足。醒来的线程应走退出分支。想想如果少判断 `closed`，广播之后它会走到哪里。\n\n```text\n一条消息到达 → A 取走 → B 检查发现空 → B 继续等\n```",
       "followLabel": "追问 · 有界队列关闭时，两种等待线程分别怎么退出？",
       "follow": "有界队列关闭时，要让等待读和等待写的线程都有机会醒来，并把 `closed` 纳入判断条件。"
@@ -673,8 +673,8 @@ window.practiceContent = {
       "title": "开发板上电后，Linux 从哪里开始启动？",
       "topic": "嵌入式 Linux",
       "priority": true,
-      "answer": "以常见 ARM SoC 为例，Boot ROM 从启动介质加载早期引导程序。引导程序初始化必要硬件，加载内核和设备树，有时还提供 initramfs。内核初始化驱动并根据启动配置准备根文件系统，随后启动用户态 PID 1。",
-      "lesson": "**看到启动日志就按阶段缩小范围**\n\n例如开发板串口先打印出引导程序的 `Starting kernel`，接着又打印出内核报错 `VFS: Unable to mount root fs`。第二行说明 CPU 已经执行到内核挂载根文件系统的阶段，用户态程序此时还不能靠根目录里的程序和库启动。\n\n**对照流程图逐层找证据。** Boot ROM 先从选定介质找下一阶段程序。引导程序准备运行环境，把内核和设备树等交给内核。内核要有办法识别存储设备、找到目标分区并读懂文件系统，系统才能进入正常用户态。若报错指向挂载失败，先对照内核实际收到的根设备参数和日志里发现的分区。分区都没发现时先查控制器驱动，已发现但挂载失败时再查分区和文件系统。驱动如果只放在尚未挂载的根分区里，就无法靠该分区上的模块给自己解锁。提供 initramfs 的系统则可以在早期用户空间处理一些准备工作。\n\n**练习定位。** 把最后一行日志换成提示根分区已经挂载、却找不到可用的 init。你会转向检查用户态入口及其依赖，这和前一个卡点属于不同阶段。\n\n```text\nBoot ROM → 引导程序 → Linux 内核 → 根文件系统 → PID 1\n```",
+      "answer": "**常见 ARM 开发板复位后先执行 SoC 的 Boot ROM，Linux 内核要等引导程序加载并交出控制权才开始执行。** Boot ROM 选择启动介质并加载下一阶段。引导程序准备硬件，加载内核、设备树和可选的 initramfs。内核初始化自身和设备，再按启动配置进入用户态 PID 1。有 initramfs 时，早期用户态入口可以负责挂载真正的根文件系统。",
+      "lesson": "**先执行固化的引导代码，交接后才执行 Linux**\n\n常见 SoC 复位时有一个确定的执行入口，先由芯片中的 Boot ROM 去启动介质找到下一阶段。引导程序加载好内核镜像、设备树等材料之后，再跳到内核入口。串口打印 `Starting kernel` 常是引导程序发出的交接提示。如果接着出现内核报错 `VFS: Unable to mount root fs`，才能确认 CPU 已执行到内核挂载根文件系统的阶段。此时用户态还无法使用目标根目录里的程序和库。\n\n**对照流程图逐层找证据。** Boot ROM 先从选定介质找下一阶段程序。引导程序准备运行环境，把内核和设备树等交给内核。内核要有办法识别存储设备、找到目标分区并读懂文件系统，系统才能进入正常用户态。若报错指向挂载失败，先对照内核实际收到的根设备参数和日志里发现的分区。分区都没发现时先查控制器驱动，已发现但挂载失败时再查分区和文件系统。驱动如果只放在尚未挂载的根分区里，就无法靠该分区上的模块给自己解锁。提供 initramfs 的系统则可以在早期用户空间处理一些准备工作。\n\n**练习定位。** 把最后一行日志换成提示根分区已经挂载、却找不到可用的 init。你会转向检查用户态入口及其依赖，这和前一个卡点属于不同阶段。\n\n```text\nBoot ROM → 引导程序 → Linux 内核 → 根文件系统 → PID 1\n```",
       "followLabel": "追问 · 串口停在 `VFS: Unable to mount root fs`，先查什么？",
       "follow": "先确认实际传给内核的根设备参数，再查存储控制器、文件系统驱动是否能在挂载根目录前使用，以及设备是否已就绪。"
     },
@@ -683,7 +683,7 @@ window.practiceContent = {
       "title": "设备树里的 `compatible`、`reg`、`interrupts` 分别做什么？",
       "topic": "嵌入式 Linux",
       "priority": true,
-      "answer": "`compatible` 描述硬件兼容性，用于匹配合适驱动。`reg` 描述父总线定义的地址资源，例如 MMIO 基址和大小，也可能是 I²C 设备地址。`interrupts` 按中断控制器的绑定描述中断规格。设备树提供描述，驱动根据绑定获取和使用资源。 [Linux 设备树文档](https://docs.kernel.org/devicetree/usage-model.html)",
+      "answer": "**`compatible` 用来匹配驱动，`reg` 用来描述地址资源，`interrupts` 用来描述怎么接入中断控制器。** 例如 I²C 设备的 `reg` 可以是总线地址，控制器节点的 `reg` 可以是寄存器基址和长度。中断号、触发方式等具体字段要按中断控制器的绑定解释。 [Linux 设备树文档](https://docs.kernel.org/devicetree/usage-model.html)",
       "lesson": "**让设备描述和驱动代码分工**\n\n假设板上有一个挂在 I²C 控制器下的温度传感器，地址是 `0x48`，数据就绪引脚接到了某个 GPIO 中断控制器。驱动代码能实现「怎么读温度」，实际接在哪条总线、地址是多少、就绪信号接哪里，要由板级描述提供。\n\n**这三个属性各解决一个问题。** `compatible` 让内核选择能处理这个型号的驱动。对这个 I²C 子节点，`reg` 描述的是 I²C 设备地址。到了 I²C 控制器自身的节点，`reg` 可能描述 CPU 访问控制器寄存器的地址范围。`interrupts` 的各个单元则由所关联的中断控制器和绑定解释，例如中断线和触发方式。 [Linux 设备树文档](https://docs.kernel.org/devicetree/usage-model.html)\n\n**改错一个地方会在哪一步暴露？** 改错 `compatible` 可能匹配不到驱动。把 `reg` 从 `0x48` 写成邻近的 `0x49`，驱动可能仍能进入探测，却收不到正确设备的应答。若只有触发沿配错，轮询读数可能正常，依赖中断的接收却没有数据。先确认运行中的设备树，再对照日志和实际连线。\n\n```text\n设备树节点 → compatible 匹配 → 驱动 probe → 读取 reg 与资源\n```",
       "followLabel": "追问 · DTS 改了，设备还是没出现，如何分层验证？",
       "follow": "先检查运行时实际加载的设备树和节点状态，再确认驱动已启用、匹配成功，最后检查 probe 日志及电源、时钟、引脚资源。"
@@ -693,8 +693,8 @@ window.practiceContent = {
       "title": "驱动 `probe` 为什么可能没调用或延后调用？",
       "topic": "嵌入式 Linux",
       "priority": false,
-      "answer": "设备未枚举、驱动未注册、匹配信息不符时，可能还没进入 probe。进入后如果依赖的时钟、电源等供应者没就绪，驱动可请求延后探测。区分没匹配、探测延后和探测失败，能避免把所有问题归到设备树。 [Linux 平台设备和驱动](https://docs.kernel.org/driver-api/driver-model/platform.html)",
-      "lesson": "**驱动没有完成初始化也有多种原因**\n\n例如某个传感器一直没有生成用户态接口，日志里却能看见驱动的 `probe` 入口。这个入口本身已经是证据。它说明本次至少完成了设备与驱动匹配，问题可以继续往资源申请或设备应答查。 [Linux 设备驱动模型](https://docs.kernel.org/driver-api/driver-model/driver.html)\n\n**把三种卡点放到图上。** 设备没枚举出来时，驱动没有可匹配的实例。设备在、驱动也在，但匹配条件不符时，仍不会走到入口。如果已经进入 `probe`，发现所需的时钟或电源提供者尚未就绪，驱动可以返回 `-EPROBE_DEFER`，让内核稍后重试。若资源已经拿齐但设备读出的芯片 ID 不符，则要查接线、地址、供电或型号，并考虑这是探测失败。\n\n**看哪条日志最能缩小范围？** 对比「从没有入口日志」「入口出现并报告电源资源未就绪」「电源资源成功后读 ID 失败」。把它们分别落在匹配前、资源阶段、设备识别阶段，你就能解释下一步该查谁。\n\n```text\n设备出现 → 匹配 → probe\n                   ├─ 资源就绪 → 注册接口\n                   └─ 依赖未就绪 → 延后探测\n```",
+      "answer": "**`probe` 是初始化已匹配设备的入口。设备没有枚举、驱动没有注册或匹配不上时，不会调用。** 匹配后，电源或时钟等供应者未准备好也会推迟探测，例如驱动已进入 `probe` 后返回 `-EPROBE_DEFER`，由内核择机重试。排查时分清是未匹配、等待依赖，还是进入后初始化失败。 [Linux 设备驱动模型](https://docs.kernel.org/driver-api/driver-model/driver.html)",
+      "lesson": "**匹配决定能否进入探测，依赖决定何时能探测完**\n\n例如某个传感器一直没有生成用户态接口，日志里却能看见驱动的 `probe` 入口。这个入口本身已经是证据。它说明本次至少完成了设备与驱动匹配，问题可以继续往资源申请或设备应答查。 [Linux 设备驱动模型](https://docs.kernel.org/driver-api/driver-model/driver.html)\n\n**把三种卡点放到图上。** 设备没枚举出来，或设备、驱动没有匹配时，不会进入驱动的探测函数。依赖未满足时，探测也可能被延后。例如驱动进入 `probe` 后发现所需的时钟还未就绪，可以返回 `-EPROBE_DEFER` 请求内核稍后重试。若资源已经拿齐但设备读出的芯片 ID 不符，应查接线、地址、供电或型号。\n\n**看哪条日志最能缩小范围？** 对比「从没有入口日志」「入口出现并报告电源资源未就绪」「电源资源成功后读 ID 失败」。把它们分别落在匹配前、资源阶段、设备识别阶段，你就能解释下一步该查谁。\n\n```text\n设备出现 → 匹配 → probe\n                   ├─ 资源就绪 → 注册接口\n                   └─ 依赖未就绪 → 延后探测\n```",
       "followLabel": "追问 · 用设备托管资源后，卸载就够了吗？",
       "follow": "托管资源能按生命周期回收相应对象。驱动仍需保证设备停止产生新工作，并在回调使用的资源释放前同步停止或取消这些工作。 [Linux devres 文档](https://docs.kernel.org/driver-api/driver-model/devres.html)"
     },
@@ -703,8 +703,8 @@ window.practiceContent = {
       "title": "`select`、`poll`、`epoll` 怎么选？LT 和 ET 有什么区别？",
       "topic": "嵌入式 Linux",
       "priority": true,
-      "answer": "少量描述符用 `poll` 通常够用。`select` 用位集合并受接口描述符集合上限约束。`epoll` 在内核维护关注集合和就绪集合，适合大量描述符且活跃连接较少。LT 会继续报告仍然就绪的对象。ET 侧重就绪变化，常配非阻塞描述符并读到 `EAGAIN`。 [Linux epoll(7)](https://man7.org/linux/man-pages/man7/epoll.7.html)",
-      "lesson": "**用未读完的数据区分 LT 和 ET**\n\n想象网关用一个线程观察多个连接。`poll` 每次拿一组描述符问内核「现在谁能读写」，少量描述符时逻辑很直观。连接很多但每次只活跃几个时，可以让 `epoll` 持久维护关注集合，再从就绪集合取事件。`select` 则通过位集合传入关注对象，需要考虑该接口支持的描述符编号范围。 [Linux epoll(7)](https://man7.org/linux/man-pages/man7/epoll.7.html)\n\n**在交互图中先到达 8 字节，再读 3 字节。** 读完剩 5 字节，缓冲区仍非空。LT 看的是当前是否可读，下一次等待仍可报告它。ET 的事件关注状态变化，如果之后一直没有新的事件，剩下的 5 字节可能留在那里，所以处理者通常用非阻塞读取推进到 `EAGAIN`，或有意留下工作并自行安排继续处理。\n\n**为什么读完后还要处理 `EAGAIN`？** 从通知出来到执行读取之间，另一个消费者可能已经拿走数据。若是阻塞描述符，继续读还有可能让本来负责所有连接的线程卡在这一个连接上。切换图中的 LT 和 ET，再问自己「我读 3 字节后直接去等下一次通知，谁负责余下的 5 字节？」\n\n```text\n事件：到达 8 字节 → 读 3 → 还剩 5\nLT：仍可报告就绪     ET：等新变化或继续读取\n```",
+      "answer": "**少量描述符可用 `poll`，兼容旧接口时可用 `select`，但后者有描述符编号上限。Linux 上要监视大量连接且每次活跃的较少时，可用 `epoll`。** 前两者每次等待都提交关注集合，`epoll` 在内核保存关注集合并返回就绪事件。LT 看对象是否仍就绪，ET 关注就绪变化。ET 下常在收到事件后用非阻塞读写推进到 `EAGAIN`，避免剩余数据一直等不到新通知。 [Linux select(2)](https://man7.org/linux/man-pages/man2/select.2.html) · [Linux epoll(7)](https://man7.org/linux/man-pages/man7/epoll.7.html)",
+      "lesson": "**先看关注名单怎么维护，再看同一批数据是否重复通知**\n\n想象网关用一个线程观察多个连接。`poll` 每次拿一组描述符问内核「现在谁能读写」，少量描述符时逻辑很直观。连接很多但每次只活跃几个时，可以让 `epoll` 持久维护关注集合，再从就绪集合取事件。`select` 则通过位集合传入关注对象，需要考虑该接口支持的描述符编号范围。 [Linux epoll(7)](https://man7.org/linux/man-pages/man7/epoll.7.html)\n\n**在交互图中先到达 8 字节，再读 3 字节。** 读完剩 5 字节，缓冲区仍非空。LT 看的是当前是否可读，下一次等待仍可报告它。ET 的事件关注状态变化，如果之后一直没有新的事件，剩下的 5 字节可能留在那里，所以处理者通常用非阻塞读取推进到 `EAGAIN`，或有意留下工作并自行安排继续处理。\n\n**为什么读完后还要处理 `EAGAIN`？** 从通知出来到执行读取之间，另一个消费者可能已经拿走数据。若是阻塞描述符，继续读还有可能让本来负责所有连接的线程卡在这一个连接上。切换图中的 LT 和 ET，再问自己「我读 3 字节后直接去等下一次通知，谁负责余下的 5 字节？」\n\n```text\n事件：到达 8 字节 → 读 3 → 还剩 5\nLT：仍可报告就绪     ET：等新变化或继续读取\n```",
       "followLabel": "追问 · ET 收到通知只读一次，可能怎样？",
       "follow": "如果缓冲区还有数据且没有新的就绪变化，程序可能等不到想要的下一次通知。需要读到暂时无数据，或由应用显式安排继续处理。"
     },
@@ -713,8 +713,8 @@ window.practiceContent = {
       "title": "为什么交叉编译成功的程序，在板上仍可能运行不了？",
       "topic": "嵌入式 Linux",
       "priority": false,
-      "answer": "首先核对目标架构和 ABI，再检查 ELF 指定的动态加载器、共享库和符号版本是否在目标系统上满足。程序文件存在却提示找不到时，也需要查解释器路径。交叉工具链的 sysroot 应与目标镜像配套。",
-      "lesson": "**二进制存在却无法执行的定位路径**\n\n例如你用 AArch64 工具链编出了 `sensor_app`，文件确实已经拷到板上，却在启动时收到「找不到文件」。一种原因是程序是动态链接 ELF，内核必须先打开它指定的解释器。少的是这个解释器路径，应用文件本身仍然存在。 [Linux execve(2)](https://man7.org/linux/man-pages/man2/execve.2.html)\n\n**按图从最先使用的对象查起。** 先看 ELF 机器架构和 ABI，确认目标内核能装载它。再看程序头中的解释器路径，和板上根文件系统对照。若解释器已启动，但报共享库或符号版本缺失，则进入依赖检查。比如程序引用的 C 库符号版本比板上的库新，代码编译时能找到符号，运行时仍可能加载失败。\n\n**为什么要让 sysroot 与板端配套？** 编译时使用的头文件和链接时看到的库会影响生成产物依赖什么。只换一个名字带 `aarch64` 的交叉编译器不一定能对齐用户态环境。复盘时先问：是内核还没装载解释器，还是解释器已经给出了库加载错误？两种情况都可能没进 `main`。\n\n```text\n可执行文件 → 架构/ABI → ELF 解释器 → 动态库 → main\n```",
+      "answer": "**因为编译和链接使用的是工具链里的目标环境，运行时却由板上的内核和用户态环境加载。** 架构或 ABI 不匹配会妨碍加载，动态加载器路径缺失、共享库缺失或符号版本不符也能让程序在进入 `main` 前退出。先查 ELF 的架构、解释器与依赖，再和板上系统逐项比对。 [Linux execve(2)](https://man7.org/linux/man-pages/man2/execve.2.html)",
+      "lesson": "**链接成功和板上能加载，是两次不同的检查**\n\n例如你用 AArch64 工具链编出了 `sensor_app`，文件确实已经拷到板上，却在启动时收到「找不到文件」。一种原因是程序是动态链接 ELF，内核必须先打开它指定的解释器。少的是这个解释器路径，应用文件本身仍然存在。 [Linux execve(2)](https://man7.org/linux/man-pages/man2/execve.2.html)\n\n**按图从最先使用的对象查起。** 先看 ELF 机器架构和 ABI，确认目标内核能装载它。再看程序头中的解释器路径，和板上根文件系统对照。若解释器已启动，但报共享库或符号版本缺失，则进入依赖检查。比如程序引用的 C 库符号版本比板上的库新，代码编译时能找到符号，运行时仍可能加载失败。\n\n**为什么要让 sysroot 与板端配套？** 编译时使用的头文件和链接时看到的库会影响生成产物依赖什么。只换一个名字带 `aarch64` 的交叉编译器不一定能对齐用户态环境。复盘时先问：是内核还没装载解释器，还是解释器已经给出了库加载错误？两种情况都可能没进 `main`。\n\n```text\n可执行文件 → 架构/ABI → ELF 解释器 → 动态库 → main\n```",
       "followLabel": "追问 · 怎么确认问题发生在进入 `main` 之前？",
       "follow": "检查 ELF 的解释器和依赖，结合启动报错确定是装载失败还是程序逻辑失败。若生成静态对照版本，要考虑它和正式版的依赖差异。"
     },
@@ -723,7 +723,7 @@ window.practiceContent = {
       "title": "Linux 上进程内存一直涨，怎么判断是不是泄漏？",
       "topic": "嵌入式 Linux",
       "priority": false,
-      "answer": "在相同负载下采集增长趋势。看进程的 RSS、PSS 和匿名私有映射，区分共享库、文件映射、分配器保留内存和业务对象增长。再用分配跟踪或对象计数验证哪些分配在重复操作后没有释放。 [Linux smaps(5)](https://man7.org/linux/man-pages/man5/proc_pid_smaps.5.html)",
+      "answer": "**判断泄漏要看预期已结束的分配是否仍未释放，单凭 RSS 增长无法确认。** 重复施加同样负载，每轮结束时记录活对象或未释放分配，再配合 RSS、PSS 和匿名私有映射判断增长来源。若对象数量回到基线而 RSS 稳定在较高处，分配器保留可复用内存是一个解释。 [Linux smaps(5)](https://man7.org/linux/man-pages/man5/proc_pid_smaps.5.html)",
       "lesson": "**把可回收的内存和失去所有权的对象分开**\n\n例如某个上传服务每处理一批数据，RSS 就从 20 MiB 涨到 40 MiB。先让这批任务彻底结束，再记录还有多少待发送对象和活缓冲区。RSS 统计当前驻留的映射页，无法直接告诉你多少页里仍放着有效的业务对象。PSS 会把共享页按共享情况分摊，可帮助区分多个进程共用的映射。 [Linux smaps(5)](https://man7.org/linux/man-pages/man5/proc_pid_smaps.5.html)\n\n**跑两种对比。** 情况 A 中，队列和对象数量回到基线，反复施加同样负载只到 40 MiB 左右就稳定。可以继续查分配器是否留下已经释放的块供复用。情况 B 中，每轮相同负载结束仍多 10 个请求对象，匿名私有页也一路增加。应顺着这些对象的分配记录和生命周期查谁该释放。还要核实它们是否在一个有意保留的缓存或未消费队列里。\n\n**验证一个修复的方法。** 在复制、入队、出队、释放的位置设业务对象计数，用相同流量和错误注入重新跑几轮。比如超时分支曾漏掉释放，修复后每轮活对象数都应回到同一基线。RSS 是否立刻回落是另一个观测项。\n\n```text\n重复负载 → 看 RSS/PSS → 区分映射 → 对比分配与释放记录\n```",
       "followLabel": "追问 · 为什么执行了 `free`，RSS 可能没有马上降？",
       "follow": "分配器可以把已释放块保留在进程内，供后续分配复用。要结合分配记录与映射看内存是否真的无法复用。"
@@ -733,7 +733,7 @@ window.practiceContent = {
       "title": "板上用户态程序偶发卡死，怎么区分忙循环和阻塞？",
       "topic": "嵌入式 Linux",
       "priority": false,
-      "answer": "先看各线程 CPU 占用和等待状态，再拿线程回溯或系统调用轨迹。忙循环通常会消耗 CPU，阻塞可能在设备读、锁、条件等待或 IO 上。用业务消息时间戳、队列深度和线程回溯关联同一次卡死。",
+      "answer": "**看卡住的线程是否还在消耗 CPU，再用回溯确认它在重复执行还是等待。** 忙循环通常占用 CPU，多次采样会在相同逻辑附近。阻塞线程的 CPU 用量较低，栈可能停在设备读取、锁或条件等待上。查齐各线程的回溯，才能继续确定是谁持锁或该由谁提供数据。",
       "lesson": "**先判断线程是否还在运行**\n\n假设网关界面卡住，串口还在收帧。整机 CPU 百分比可能不高，因为一条线程占满了一个核就足以拖住业务。先按线程观察 CPU 和状态，再在卡住时抓取所有线程的回溯，避免只看一个恰好在等待的工作线程。\n\n**沿两条线查。** 若接收线程持续吃一个核，几次采样都落在同一段解析逻辑，查它每轮是否推进了缓冲区下标。例如错误长度分支一直回到同一帧头，循环条件始终成立。若接收线程几乎没 CPU，回溯停在锁等待，则找持锁者。例如持锁者正阻塞地等待外设响应，就要查谁该产生响应以及该调用何时能返回。\n\n**同样看到锁等待，怎么确认死锁？** 把每个线程等待的锁或消息画成箭头。只有发现循环依赖，或能证明承担解除条件的路径无法继续，才有证据把它和普通的长等待区分开。\n\n```text\n高 CPU → 查热点和循环\n低 CPU → 查等待点 → 找持锁者或资源提供者\n```",
       "followLabel": "追问 · 线程停在锁等待上就能确定死锁吗？",
       "follow": "还要查谁持锁、持锁线程在等什么，验证是否出现等待环或长期阻塞。"
@@ -743,7 +743,7 @@ window.practiceContent = {
       "title": "Linux 上的 `can0` 和 MCU 上操作 CAN 外设有什么区别？",
       "topic": "嵌入式 Linux",
       "priority": false,
-      "answer": "SocketCAN 把硬件 CAN 控制器表示为 Linux 网络接口，用户态可通过 CAN 套接字收发和过滤帧。MCU 端通常通过驱动配置位时序、收发缓冲区和中断。两端仍需匹配物理连接和总线参数。 [Linux SocketCAN 文档](https://docs.kernel.org/networking/can.html)",
+      "answer": "**主要区别是应用操作的层级。Linux 应用经 SocketCAN 在 `can0` 接口收发 CAN 帧，位时序、FIFO 和中断由内核驱动和控制器处理。MCU 应用一般经 HAL 或底层驱动直接配置这些硬件资源。** 两端仍然使用 CAN 总线，联网前都要匹配位速率、物理接线与终端。 [Linux SocketCAN 文档](https://docs.kernel.org/networking/can.html)",
       "lesson": "**同一帧跨主机和 MCU 的路线**\n\n例如 Linux 网关发一条标准 CAN ID `0x123` 的命令，希望 MCU 节点响应。Linux 应用把一帧交给 SocketCAN，网络接口 `can0` 对应内核驱动管理的 CAN 控制器。控制器和收发器负责在两根物理线上参与仲裁与传输。MCU 侧可用中断从接收 FIFO 搬出帧，再用 ID 选择处理函数。 [Linux SocketCAN 文档](https://docs.kernel.org/networking/can.html)\n\n**为什么 Linux 发出成功，MCU 应用还可能没收到？** 本机接受待发帧、帧在总线上完成传输、对方应用处理并回复是三个不同的观测点。如果总线上看不到帧，检查接口状态、控制器和收发器。若抓到 `0x123` 但 MCU 应用没有日志，继续检查 MCU 滤波条件、接收 FIFO、中断和处理任务。业务是否完成要用目标设备的应用回执验证。\n\n**先用虚拟接口验证哪一段？** 可以先验证应用能按 ID 编解码、过滤和匹配回执，再上板观察位时序、终端和错误状态。虚拟路径跑通以后，定位线缆故障仍需要接入物理总线。\n\n```text\nLinux 应用 → can0 → 控制器/收发器 → CAN 总线 → MCU FIFO\n```",
       "followLabel": "追问 · 使用虚拟 CAN 接口可以测什么？",
       "follow": "能测应用收发、过滤和报文处理。真实的终端、电气波形、位时序和总线错误需要硬件链路验证。"
@@ -753,7 +753,7 @@ window.practiceContent = {
       "title": "RAM 和 Flash 的区别是什么？代码和变量放在哪里？",
       "topic": "RAM、Flash 与内存管理",
       "priority": true,
-      "answer": "以常见 MCU 的 SRAM 和片内 NOR Flash 为例，SRAM 掉电丢失，适合运行中频繁读写。Flash 掉电保留，常用于固件和持久配置，写入有编程粒度，擦除以页或扇区为单位且有寿命限制。常见布局是代码和只读数据在 Flash，栈、堆和可写全局变量在 RAM，`.data` 初值随固件存放。 [ST Flash EEPROM 模拟说明](https://www.st.com/resource/en/application_note/dm00311483.pdf)",
+      "answer": "**常见 MCU 的 SRAM 掉电丢失，适合频繁改写运行数据。片内 NOR Flash 掉电保留，编程和擦除有指定粒度及寿命，适合放固件与持久配置。** 典型布局中代码、只读常量和 `.data` 初值在 Flash。栈、堆和可写全局变量在 RAM，启动时会把 `.data` 的初值复制进去，随后对 RAM 中的对象读写。具体位置看链接脚本。 [ST Flash EEPROM 模拟说明](https://www.st.com/resource/en/application_note/dm00311483.pdf)",
       "lesson": "**从掉电恢复来分工**\n\n以带片内 SRAM 和 NOR Flash 的温控板为例。上电从 Flash 读到目标温度 20 °C，装进 RAM 中的工作变量。你临时把目标温度改成 25 °C，任务随即按 25 °C 控温。这时立即断电，下一次启动还会恢复到 20 °C。\n\n要让重启后也保持 25 °C，需要一次单独的保存操作，把新配置写入 Flash。之所以分两步，是因为 SRAM 适合运行时频繁读写但通常掉电丢失。Flash 保持数据，却有编程与擦除粒度、耗时和耐久度限制。频繁变化的计数器也可以先存在 RAM，按业务要求间隔保存。\n\n同样的分工解释了固件的存放。许多 MCU 可从片内 Flash 取指，代码和只读数据常放这里；可写全局变量、栈和堆通常放 RAM。非零初值可同时占用 Flash 镜像里的初始化字节和 RAM 中的运行位置，启动时把初值复制过去。\n\n下面的图先改成 25 °C、直接断电一次，再改成 25 °C、保存后断电一次。比较两次上电看到的温度，就能把易失性和持久化讲清楚。\n\n```text\n启动：Flash 配置 → RAM 工作副本\n保存：RAM 工作副本 → Flash 新记录\n```",
       "followLabel": "追问 · 为什么不能把 Flash 当数组频繁改一个字节？",
       "follow": "实际写入受对齐、编程和擦除粒度限制。频繁改动可先缓存在 RAM，再按策略提交或用日志式记录减少擦除。"
@@ -763,8 +763,8 @@ window.practiceContent = {
       "title": "Flash 为什么常说只能从 1 写成 0？",
       "topic": "RAM、Flash 与内存管理",
       "priority": false,
-      "answer": "典型 NOR Flash 擦除后位是 1，编程会把选定位变成 0。若要把 0 恢复为 1，通常要擦除所在擦除单元。能否重复编程同一粒度、是否受 ECC 限制，以具体器件手册为准。 [Microchip 页擦除示例](https://onlinedocs.microchip.com/oxy/GUID-8EEC42D5-8494-4492-9C61-54942C8844FE-en-US-1/GUID-0BF8BF35-5E61-4D22-88A4-DDACE076F40E.html)",
-      "lesson": "**把相同一字节写两遍看看位变化**\n\n用四个比特当例子，典型 NOR Flash 擦除后读出 `1111`。第一次编程成 `1010`，只需把其中两个 1 变成 0。现在想改成 `1110`，第二位需要从 0 回到 1，追加一次普通编程不能做这次恢复。\n\n擦除会作用于一个比单个配置字段更大的单元。若配置 A 和配置 B 在同一页，为更新 A 擦除整页时，B 也会一起丢掉。因此常先把需要保留的字段读出来，或者直接把新记录写到其他空白位置，再安全地回收旧页。\n\n画出来的位变化只解释典型 NOR 的方向。设备规定的最小写入对齐、允许对同一编程单元写几次、是否有 ECC 限制，需要查看具体芯片资料。即使新位模式只有 1 到 0，也不能推出所有器件都允许重复写同一编程单元。\n\n复盘先手算 `1111→1010→1110`，指出哪一步必须用擦除恢复 1；再回答掉电恰在擦除后该从哪里恢复旧配置。\n\n```text\n擦除态 1111 → 编程 1010\n1010 想到 1110 → 存在 0→1 → 先擦除所属单元\n```",
+      "answer": "**典型 NOR Flash 把擦除态读作 `1`，把编程态读作 `0`。编程电路把选中的位推进到编程态，恢复擦除态要走另一套擦除过程。** 因此写入时通常只能把 `1` 改为 `0`。要把 `0` 改回 `1`，通常得擦除整页或扇区，再重写应保留的数据。 [Microchip Flash 存储单元](https://ww1.microchip.com/downloads/en/Appnotes/doc3708.pdf) · [Microchip 页擦除示例](https://onlinedocs.microchip.com/oxy/GUID-8EEC42D5-8494-4492-9C61-54942C8844FE-en-US-1/GUID-0BF8BF35-5E61-4D22-88A4-DDACE076F40E.html)",
+      "lesson": "**把 Flash 的编程和擦除分开看**\n\nFlash 单元用可保持的电荷状态存位，读取电路把不同状态判为不同的逻辑值。典型片内 NOR Flash 的擦除状态读作 `1`，编程时把选定的单元转到读作 `0` 的状态。想把一个已编程的单元恢复到擦除状态，需要执行擦除操作，而且硬件通常按页或扇区擦除。这样就能解释为什么改一个位可能牵涉整页。 [Microchip Flash 存储单元](https://ww1.microchip.com/downloads/en/Appnotes/doc3708.pdf)\n\n用四个比特当例子，擦除后读出 `1111`。第一次编程成 `1010`，只需把其中两个 1 变成 0。现在想改成 `1110`，从左数第二位需要从 0 回到 1，追加一次普通编程不能做这次恢复。\n\n擦除会作用于一个比单个配置字段更大的单元。若配置 A 和配置 B 在同一页，为更新 A 擦除整页时，B 也会一起丢掉。因此常先把需要保留的字段读出来，或者直接把新记录写到其他空白位置，再安全地回收旧页。\n\n画出来的位变化只解释典型 NOR 的方向。设备规定的最小写入对齐、允许对同一编程单元写几次、是否有 ECC 限制，需要查看具体芯片资料。即使新位模式只有 1 到 0，也不能推出所有器件都允许重复写同一编程单元。\n\n复盘先手算 `1111→1010→1110`，指出哪一步必须用擦除恢复 1；再回答掉电恰在擦除后该从哪里恢复旧配置。\n\n```text\n擦除态 1111 → 编程 1010\n1010 想到 1110 → 存在 0→1 → 先擦除所属单元\n```",
       "followLabel": "追问 · 擦写 Flash 时为什么有时要让代码在 RAM 执行？",
       "follow": "同一存储 bank 忙时，取指或读取常量可能受阻。还要核对中断向量、ISR 和它用到的代码与数据是否位于受影响区域。"
     },
@@ -773,8 +773,8 @@ window.practiceContent = {
       "title": "SRAM 和 DRAM 有什么不同？",
       "topic": "RAM、Flash 与内存管理",
       "priority": false,
-      "answer": "SRAM 通常不需要刷新，速度和访问延迟更容易控制，MCU 片内常用它保存运行数据。DRAM 需要刷新，密度较高，常见于 Linux 板的 DDR 主内存。两者通常都属于易失存储。",
-      "lesson": "**用工作位置区分 SRAM 与 DDR**\n\n为什么 ARM 开发板上有几 GB DDR，启动程序却常先在一小块片内 SRAM 运行？因为外部 DDR 上电后还需要由引导阶段配置控制器和时序，一些系统还要做训练，否则读写数据并不可靠。\n\nSRAM 的存储单元在供电保持时无需周期刷新，常做 MCU 的片内工作内存。DRAM 存储单元需要刷新来维持位的状态，通常单位面积容量更大，外部 DDR 常承担运行 Linux 所需的大内存。SRAM 无需刷新不代表断电后仍然能保留数据。\n\n沿启动过程看：早期引导可在片内可用存储中运行，初始化 DDR 后验证读写，再把较大的内核和镜像放进去。更换 DDR 器件或板级参数后若连内核日志都没出现，应先判断是否卡在 DDR 初始化，不要从用户态查起。\n\n自己说一遍为什么早期代码必须小、为什么需要 DDR 初始化、为什么两者断电都不等同于 Flash。\n\n```text\n早期引导 → 片内 SRAM → DDR 初始化成功 → 加载大镜像\n```",
+      "answer": "**SRAM 用能在供电时自行维持状态的电路保存位，无需周期刷新。DRAM 用电容上的电荷保存位，电荷会泄漏，所以要刷新。** DRAM 的单元更小，适合大容量主存，例如开发板的 DDR。SRAM 常用于 MCU 的片内 RAM 等容量较小、延迟要求明确的地方。两者都是易失存储。 [IBM 对 DRAM 的说明](https://www.ibm.com/history/dram)",
+      "lesson": "**刷新需求来自不同的存储单元**\n\n给 SRAM 上电时，单元内部用反馈维持 0 或 1 的状态。DRAM 的位则由电容上的电荷表示，电荷会逐渐泄漏，所以在供电期间仍需定期刷新。DRAM 的单元可以做得更小，适合用来提供较大的内存容量。 [IBM 对 DRAM 的说明](https://www.ibm.com/history/dram)\n\n为什么 ARM 开发板上有几 GB DDR，启动程序却常先在一小块片内 SRAM 运行？因为外部 DDR 上电后还需要由引导阶段配置控制器和时序，一些系统还要做训练，否则读写数据并不可靠。\n\nDDR 在这里是外部 DRAM。上电初始化是先让控制器与板上的内存可靠通信，运行时刷新是随后一直维持数据。这两个过程各解决不同问题。\n\n沿启动过程看：早期引导可在片内可用存储中运行，初始化 DDR 后验证读写，再把较大的内核和镜像放进去。更换 DDR 器件或板级参数后若连内核日志都没出现，应先判断是否卡在 DDR 初始化，不要从用户态查起。\n\n自己说一遍为什么早期代码必须小、为什么需要 DDR 初始化、为什么两者断电都不等同于 Flash。\n\n```text\n早期引导 → 片内 SRAM → DDR 初始化成功 → 加载大镜像\n```",
       "followLabel": "追问 · DDR 型号或板级走线变化后，为什么可能连内核都进不去？",
       "follow": "早期引导阶段需要建立可用的 DDR 参数和训练结果。失败时首先看最早可取得的引导日志，以及板卡对应的初始化配置。"
     },
@@ -783,7 +783,7 @@ window.practiceContent = {
       "title": "内存泄漏、碎片、越界访问有什么区别？",
       "topic": "RAM、Flash 与内存管理",
       "priority": true,
-      "answer": "泄漏是程序丢失或忘记释放仍被占用的资源。外部碎片是空闲块分散，导致总空闲够而单块不够。内部分配浪费来自实际分配单元大于请求。越界访问是读写对象范围之外，可能破坏其他对象或分配器元数据。",
+      "answer": "**泄漏是该释放的内存仍被占用，碎片是空间布局或分配粒度影响了有效容量，越界则是访问对象边界之外。** 例如漏掉失败路径的释放会增加活分配，空闲块不连续会让总空闲足够却申请失败，而写越界可能破坏旁边的对象。分配块大于需求、块内有未利用空间，属于内部碎片。",
       "lesson": "**空闲 12 字节也可能申请不到 8 字节**\n\n考虑一个很小的嵌入式堆，当前有三段空闲，每段 4 字节，中间被正在使用的块隔开。统计总空闲是 12 字节，可一次申请 8 字节仍可能失败，因为分配器没有一段连续的 8 字节给这次请求。这就是外部碎片。\n\n如果释放一个夹在中间的占用块，而分配器会合并相邻空闲块，就有机会重新得到更大的连续空间。另一种浪费是从 16 字节固定块中只用 10 字节，剩下的 6 字节虽然没装有效数据，却属于已分配的块，这是内部碎片。\n\n泄漏是某块长期失去正确释放路径，表现常是相同操作重复后仍有更多活分配。越界写是访问对象允许范围之外，甚至可能先破坏分配器的元数据，导致下一次分配时才崩溃。几种问题都可能表现在申请失败，但症状形成的原因不同。\n\n实际定位时同时记总空闲、最大可分配块和活分配数。总空闲差不多而最大块变小，优先怀疑碎片；活分配数随可重复操作持续增加，去追查未配对的分配释放。\n\n```text\n[闲4][占][闲4][占][闲4]\n总空闲 12；最大连续空闲 4\n```",
       "followLabel": "追问 · MCU 能怎么区分泄漏和外部碎片？",
       "follow": "同时记录总空闲、最大可分配块和分配／释放次数。在重复负载下对比快照，再结合失败请求大小定位。"
@@ -793,7 +793,7 @@ window.practiceContent = {
       "title": "实时任务为什么常用固定内存池？",
       "topic": "RAM、Flash 与内存管理",
       "priority": false,
-      "answer": "预先分配固定规格的块，运行时从空闲表取得或归还，可以限制延迟和最大内存。代价是池满需要策略，块过大也会造成内部浪费。设计时需要明确由谁归还、失败时谁收回所有权。",
+      "answer": "**因为固定内存池能预先确定最大占用，并用简单的取块和还块操作控制最坏耗时。** 比如四个等长块由空闲链表管理，单次取首块不必搜索整片堆，也不必做合并。实际耗时还取决于同步实现。池满时必须有可预期的策略，较小对象占大块也会浪费空间。",
       "lesson": "**用四格池推演所有权**\n\n假设串口消息最长 32 字节，系统最多允许 4 条尚未处理的消息。预先放 4 个固定块，生产者收到完整报文后从空闲表取一块，不必在一片通用堆中寻找合适区域。\n\n块从池里取出后先归生产者。消息指针成功入队时所有权交给队列，处理任务取到后再归它。入队失败时，生产者还负责归还。若发送成功后生产者也提前归还，下一条消息可能覆盖消费者还没处理完的数据。\n\n固定块让容量限制和内存用量清楚，在简单空闲表实现里也容易限制一次操作的工作量。代价是十字节消息也占一个三十二字节块。第四块用完后，第五条消息需要明确的丢弃、阻塞或返回错误策略，ISR 场景通常不能阻塞。\n\n验证时连续占满四块、模拟一次提交失败、再让消费者归还一块。检查占用数能回到预期，并确认尚未处理的旧消息没有被覆盖。\n\n```text\n空闲池 → 生产者 → 入队成功 → 消费者 → 空闲池\n                    入队失败 → 生产者归还\n```",
       "followLabel": "追问 · 不同大小的消息共用一个池，会遇到什么问题？",
       "follow": "大块规格会浪费小消息的空间，小块规格无法容纳大消息。可按少数常见大小划分池，再给每个池规定容量和耗尽策略。"
@@ -803,8 +803,8 @@ window.practiceContent = {
       "title": "`malloc` 成功后，物理内存就一定到位了吗？",
       "topic": "RAM、Flash 与内存管理",
       "priority": true,
-      "answer": "在有 MMU 的 Linux 上，进程申请到的是虚拟地址范围。实际页面可能在首次访问时才建立或分配，具体还受分配器和系统策略影响。MCU 无 MMU 的堆通常从已划定的 RAM 管理区分配。 [Linux 内存管理概览](https://docs.kernel.org/admin-guide/mm/concepts.html)",
-      "lesson": "**映射范围与驻留页面分两次建立**\n\n假设 Linux 用户态进程申请一块较大的缓冲区。申请成功后就看进程驻留内存，可能发现没有相应增长。随后按页写入这块缓冲区，RSS 才开始上升。原因是地址范围和物理驻留页描述的是两种资源。\n\n带 MMU 的 Linux 可以先为进程建立虚拟范围。应用真正写入某个此前没有驻留页的地址时，可能触发一个缺页事件，内核据映射规则为它提供实际页面。写到下一页时重复这个过程。行为还受分配器是否复用现有内存、系统策略和映射类型影响。\n\n常见 MCU 没有这样的虚拟内存机制，嵌入式堆分配通常是从已划好的 RAM 区域里划出一块。把 Linux 上看到的虚拟大小、RSS、堆统计数当作同一指标，会把按需分配误认为泄漏或统计错误。\n\n可用小规模实验对照三次内存观测：申请前、申请完成但没触碰、逐页写入后。使用趋势判断，别只靠某一次 RSS 值。\n\n```text\n申请 → 虚拟区间建立 → 首次接触页面 → 可能分配物理页\n```",
+      "answer": "**不一定。带 MMU 的 Linux 上，`malloc` 返回可用的用户虚拟地址，尚未接触的页面可以到第一次读写时再建立映射或分配物理页。** 如果分配器复用已驻留的区块，物理页也可能早已到位。常见无 MMU MCU 的堆则直接从已划定的 RAM 管理区划块。 [Linux 内存管理概览](https://docs.kernel.org/admin-guide/mm/concepts.html)",
+      "lesson": "**可用的虚拟地址和已经驻留的物理页要分开看**\n\n假设 Linux 用户态进程申请一块较大的缓冲区。申请成功后就看进程驻留内存，可能发现没有相应增长。随后按页写入这块缓冲区，RSS 才开始上升。原因是地址范围和物理驻留页描述的是两种资源。\n\n带 MMU 的 Linux 可以先为进程建立虚拟范围。应用真正写入某个此前没有驻留页的地址时，可能触发一个缺页事件，内核据映射规则为它提供实际页面。写到下一页时重复这个过程。行为还受分配器是否复用现有内存、系统策略和映射类型影响。\n\n常见 MCU 没有这样的虚拟内存机制，嵌入式堆分配通常是从已划好的 RAM 区域里划出一块。把 Linux 上看到的虚拟大小、RSS、堆统计数当作同一指标，会把按需分配误认为泄漏或统计错误。\n\n可用小规模实验对照三次内存观测：申请前、申请完成但没触碰、逐页写入后。使用趋势判断，别只靠某一次 RSS 值。\n\n```text\n申请 → 虚拟区间建立 → 首次接触页面 → 可能分配物理页\n```",
       "followLabel": "追问 · 虚拟地址空间变大但 RSS 没涨，怎么解释？",
       "follow": "新映射可以只建立地址范围，页面还没被访问。结合映射属性和页面统计再判断。"
     },
@@ -813,7 +813,7 @@ window.practiceContent = {
       "title": "MMU、TLB 和缺页异常怎么串起来？",
       "topic": "RAM、Flash 与内存管理",
       "priority": false,
-      "answer": "CPU 访问虚拟地址时，MMU 做地址转换和权限检查，TLB 缓存近期转换。TLB 未命中可通过页表查找已有有效映射。若页未就绪或访问权限不符，可能引发异常。内核处理按需分配、文件映射或写时复制，非法访问则可能向进程报告错误。 [Linux 内存管理概览](https://docs.kernel.org/admin-guide/mm/concepts.html)",
+      "answer": "**MMU 将虚拟地址翻译成物理地址并检查权限，TLB 缓存翻译结果。TLB 未命中可以查页表，翻译或权限无法满足访问时会触发异常，由内核处理。** 若是按需分配或写时复制等可处理情况，内核建立或更新映射后重试。访问非法或权限不允许且无法修复时，内核会把错误交给进程。 [Linux 内存管理概览](https://docs.kernel.org/admin-guide/mm/concepts.html)",
       "lesson": "**沿着一次访存走一遍**\n\nCPU 执行一次读访问，指令里的地址是虚拟地址。用图里的数字，若页面大小是 4 KiB，虚拟地址 `0x4120` 可以拆成页号 `0x4` 和页内偏移 `0x120`。若虚拟页 `0x4` 映射到物理页框 `0xB`，权限也允许，物理地址就是 `0xB000 + 0x120 = 0xB120`。\n\n下面的图可以分别跑三个分支。TLB 命中时直接取得缓存的映射。TLB 没命中但页表有有效项时，可以遍历页表找到映射并继续。页不在或权限不符时，则进入异常处理，由系统判断是按需分配、写时复制、加载数据还是拒绝访问。 [Linux 内存管理概览](https://docs.kernel.org/admin-guide/mm/concepts.html)\n\n以第一次写进新映射的页为例，原来没有一页实际内存供写，内核有机会建立映射后重试。因此处理成功的缺页属于内存机制的一部分。非法地址或没有权限且无法合法处理的访问，才会对进程表现为错误。\n\n复盘时分别回答：「TLB miss 但页表命中会怎样？」「页表记录有效但权限不允许会怎样？」两次都说成物理页不存在，就还没区分缓存、映射和访问权限。\n\n```text\n虚拟地址 → TLB 命中 → 物理地址\n          TLB 未中 → 查页表 → 有映射或触发异常\n```",
       "followLabel": "追问 · TLB 未命中等于缺页吗？",
       "follow": "页表里已经有有效映射时，可以补充 TLB 后继续访问。"
@@ -823,7 +823,7 @@ window.practiceContent = {
       "title": "两个 CAN 节点同时发送时，怎样完成仲裁？",
       "topic": "CAN 总线",
       "priority": true,
-      "answer": "节点逐位发送并监视总线，显性 0 可以覆盖隐性 1。如果节点在仲裁字段发送隐性位却读到显性位，就退出当前竞争。胜出帧继续发送。对相同标识符格式的普通数据帧，数值较小的 ID 优先。 [Bosch CAN 规范](https://www.circuitstate.com/wp-content/uploads/2023/01/CAN-Bus-Specifications-2.0-Bosch.pdf)",
+      "answer": "**CAN 按位仲裁。在仲裁字段里，节点发出隐性 1 却读回显性 0，就退出这次竞争，另一节点继续发完当前帧。** 两边一边发送一边读回总线，显性 0 能覆盖隐性 1，所以第一个不同位就能分出胜负。对于相同标识符格式的普通数据帧，数值较小的 ID 优先。 [Bosch CAN 规范](https://www.circuitstate.com/wp-content/uploads/2023/01/CAN-Bus-Specifications-2.0-Bosch.pdf)",
       "lesson": "**两个节点同时发，为什么不会把帧撞坏？**\n\n假设温度节点 A 发送标准数据帧 `0x123`，状态节点 B 恰好同时发送 `0x127`。两者按标识符从高位往低位发，前面的位相同，总线上的值也相同，看不出竞争。直到 bit 2（最低位编号 0），A 发 0，B 发 1。此时 A 把总线驱到显性，B 发出的隐性位不能盖过它，所以两者读回的都是 0。\n\nA 读到的就是自己发出的位，继续发送。B 在仲裁字段发现「发 1、读到 0」，于是停止驱动总线并转为接收。之前双方发出的共同前缀加上 A 的后续位，仍是一条完整的 A 帧。这就解释了为什么仲裁失败的节点能让出总线，而获胜帧不用从头重发。B 可以在总线再次空闲时重新争取发送。\n\n**用图推一遍。** 先确定哪一位最早不同，再判断这一位谁发显性。把发送场景切到 `A 0x160 · B 0x140`，再预判赢家，逐位走到第一个分歧。这个「数值小的先发」结论以标识符格式相同的普通数据帧为例。 [Bosch CAN 规范](https://www.circuitstate.com/wp-content/uploads/2023/01/CAN-Bus-Specifications-2.0-Bosch.pdf)\n\n```text\nA 发：...0 → 继续\nB 发：...1 → 退出\n总线：...0\n```",
       "followLabel": "追问 · CAN ID 是设备地址吗？",
       "follow": "ID 通常表示消息含义和仲裁优先级。上层协议可以再约定怎样从 ID 编码来源或目的。"
@@ -833,7 +833,7 @@ window.practiceContent = {
       "title": "CAN 为什么通常在总线两端接 120 Ω？",
       "topic": "CAN 总线",
       "priority": true,
-      "answer": "在典型高速 CAN 双绞线干线上，两端终端用于匹配特性阻抗，减小反射。使用两个 120 Ω 终端时，断电且没有显著并联负载的条件下，CAN_H 与 CAN_L 之间常测得约 60 Ω。 [TI CAN 物理层要求](https://www.ti.com/lit/an/slla270/slla270.pdf)",
+      "answer": "**高速 CAN 的差分线缆通常按约 120 Ω 的特性阻抗设计，所以在干线两个物理端点各跨接一个 120 Ω 电阻，吸收传到端点的信号，减小反射和振铃。** 两个终端都跨接在 CAN_H 与 CAN_L 之间，断电且无显著并联负载时，万用表读到的是并联后的约 60 Ω。 [TI CAN 物理层要求](https://www.ti.com/lit/an/slla270/slla270.pdf)",
       "lesson": "**为什么短线能跑，换成长线就偶发出错？**\n\n假设同一套固件用短线通信正常，接上更长的干线后才偶发错误。CAN 的每次电平翻转都沿线缆传播。波到达末端时，如果末端的负载与线缆的特性阻抗差异很大，一部分波会沿原路返回。返回的波与原来的边沿叠加，可能产生振铃，甚至干扰控制器在采样点判断显性和隐性。\n\n**为什么接在线的两端？** 干线的两个物理端点都是传播的终点，各用一个与常见高速 CAN 线缆匹配的 120 Ω 电阻，能减小反射。接在中途节点，终点仍可能反射。断电时万用表从 CAN_H 与 CAN_L 看过去，两个 120 Ω 都跨在同一对线上，相当于并联，理想情况下读到 60 Ω。\n\n**怎么验证。** 先用断电后的电阻值确认终端数量，再核对两个终端的物理位置，最后在远端或异常节点处观察差分边沿。电阻测到约 60 Ω，只说明等效负载符合预期，仍要看拓扑和波形。 [TI CAN 物理层要求](https://www.ti.com/lit/an/slla270/slla270.pdf)\n\n```text\n120Ω ├────── CAN_H/CAN_L 干线 ──────┤ 120Ω\n        两端并联的测量结果约为 60Ω\n```",
       "followLabel": "追问 · 测到 120 Ω 或很小的电阻，各往哪里查？",
       "follow": "分别考虑只剩一个终端、某段断开，或多接终端、线路短路，再结合实际拓扑和示波器波形判断。"
@@ -843,7 +843,7 @@ window.practiceContent = {
       "title": "CAN 有 ACK 还需要应用层回应吗？",
       "topic": "CAN 总线",
       "priority": false,
-      "answer": "正常接收并参与应答的节点可以在 ACK 槽驱动显性位。发送方看见 ACK，只能确定总线上至少有节点在链路层正确接收。需要知道目标应用是否执行命令时，应用协议应定义回应和状态。 [Bosch CAN 规范](https://www.circuitstate.com/wp-content/uploads/2023/01/CAN-Bus-Specifications-2.0-Bosch.pdf)",
+      "answer": "**如果发送端要确认指定设备已处理命令，就需要应用层回应。** CAN ACK 只说明有至少一个正常参与应答的节点正确接收了帧。多个接收器都能在同一个 ACK 槽驱动显性位，发送端看不出由谁应答，也无法据此知道命令执行结果。 [Bosch CAN 规范](https://www.circuitstate.com/wp-content/uploads/2023/01/CAN-Bus-Specifications-2.0-Bosch.pdf)",
       "lesson": "**抓到 ACK，为什么设备动作还没发生？**\n\n假设控制器 A 给执行器 B 发「打开」命令。诊断节点 C 也接在同一总线上。即使 B 已掉电，C 只要在正常模式下正确收到帧，仍可在 ACK 槽把总线拉为显性，A 因此认为本次链路发送已得到应答。\n\n跟着图看两个时间点。ACK 就在原帧里，任何正确接收且参与应答的节点都可能贡献这个显性位，发送端从这个位无法辨认是哪一个节点响应。B 的动作结果要等它的应用收到命令、判断能否执行，再由 B 发一条业务结果帧。可用请求序号把结果和本次命令对应起来，避免把上次的结果当作这次的。\n\n**怎么验证。** 在安全台架上保留 C，让 B 停止处理该应用命令，对比发送端的链路状态和业务超时。若前者成功而后者超时，说明两个确认回答的是不同阶段的问题。 [Bosch CAN 规范](https://www.circuitstate.com/wp-content/uploads/2023/01/CAN-Bus-Specifications-2.0-Bosch.pdf)\n\n```text\n设备 A ─命令帧→ 总线 ─→ B/C 可参与链路 ACK\n目标 B ─执行结果帧→ A 才能确认业务处理\n```",
       "followLabel": "追问 · 台架上只有一个节点，为什么发帧可能看到 ACK 错误？",
       "follow": "正常模式下没有其他节点应答。可接入另一个正常节点，或按控制器手册使用适合台架验证的回环模式。"
@@ -853,8 +853,8 @@ window.practiceContent = {
       "title": "CAN 错误计数和 Bus-Off 是什么？",
       "topic": "CAN 总线",
       "priority": false,
-      "answer": "控制器按发送和接收错误维护计数，并根据规则进入错误主动、错误被动和 Bus-Off 等状态。Bus-Off 时节点退出总线通信。处理时先记录控制器状态和出错模式，再核对位时序、布线、终端、收发器与总线负载。 [Linux SocketCAN 文档](https://docs.kernel.org/networking/can.html)",
-      "lesson": "**控制器为什么要把自己从总线上隔离？**\n\n想象某个节点的发送端有持续故障，每次尝试都破坏当前帧。如果每个出错节点都可以无限制地继续以同样方式干扰总线，其他健康节点也很难通信。CAN 控制器因此在本地分别统计发送与接收错误，通信成功时再按规则降低相关计数。一次错误和持续故障在计数上有不同的趋势。\n\n错误少时处于错误主动状态。计数升高后，节点可能进入错误被动状态，发送错误标志的方式发生变化。发送错误积累到 Bus-Off 的条件时，控制器退出总线通信，让其它节点继续工作。进入哪一状态取决于协议的计数规则，应用日志里看到的报错条数不能直接代替控制器的计数。\n\n**怎么定位。** 分开记录控制器状态、发送和接收错误计数以及错误出现的时刻，同一时刻对照总线波形和其他节点。若某节点每次尝试发送后都报错，优先核对该节点的位时序、收发器与连线。恢复前观察错误是否仍在持续。 [Bosch CAN 规范](https://www.circuitstate.com/wp-content/uploads/2023/01/CAN-Bus-Specifications-2.0-Bosch.pdf) · [Linux SocketCAN 文档](https://docs.kernel.org/networking/can.html)\n\n```text\n重复发送错误 → 错误状态变化 → Bus-Off → 诊断后恢复\n```",
+      "answer": "**发送错误计数 TEC 和接收错误计数 REC 是 CAN 控制器用来限制故障影响的两项指标。Bus-Off 是节点发送故障累积到阈值后退出总线通信的状态。** 控制器按协议在出错和通信成功时调整计数。进入 Bus-Off 的条件是 TEC 达到 256，这样持续出错的节点就不会继续干扰其他节点通信。 [Bosch CAN 规范](https://www.circuitstate.com/wp-content/uploads/2023/01/CAN-Bus-Specifications-2.0-Bosch.pdf)",
+      "lesson": "**控制器为什么要把自己从总线上隔离？**\n\n想象某个节点的发送端有持续故障，每次尝试都破坏当前帧。如果每个出错节点都可以无限制地继续以同样方式干扰总线，其他健康节点也很难通信。CAN 控制器因此在本地分别统计发送与接收错误，通信成功时再按规则降低相关计数。一次错误和持续故障在计数上有不同的趋势。\n\n错误少时处于错误主动状态。若 TEC 或 REC 达到 128，节点会进入错误被动状态，仍能通信，但错误标志不再主动用显性位破坏当前帧。若 TEC 继续达到 256，控制器进入 Bus-Off 并退出总线通信。仅有 REC 升高不会触发 Bus-Off。计数按错误类型调整，应用日志里的报错条数不能直接代替控制器的计数。\n\n**怎么定位。** 分开记录控制器状态、发送和接收错误计数以及错误出现的时刻，同一时刻对照总线波形和其他节点。若某节点每次尝试发送后都报错，优先核对该节点的位时序、收发器与连线。恢复前观察错误是否仍在持续。 [Bosch CAN 规范](https://www.circuitstate.com/wp-content/uploads/2023/01/CAN-Bus-Specifications-2.0-Bosch.pdf) · [Linux SocketCAN 文档](https://docs.kernel.org/networking/can.html)\n\n```text\n重复发送错误 → 错误状态变化 → Bus-Off → 诊断后恢复\n```",
       "followLabel": "追问 · 应用能否看到 Bus-Off 就反复重启接口？",
       "follow": "恢复需要遵守控制器的规则。持续故障应记录、限频恢复并告警，避免不断恢复又退出。"
     },
@@ -863,7 +863,7 @@ window.practiceContent = {
       "title": "经典 CAN 和 CAN FD 有什么区别？",
       "topic": "CAN 总线",
       "priority": false,
-      "answer": "经典 CAN 每帧最多 8 字节。CAN FD 最多 64 字节，可选择在数据阶段提速，仲裁仍按名义位速率进行。CAN FD 的 DLC 在大于 8 字节时使用离散映射。 [Bosch CAN 协议说明](https://www.bosch-semiconductors.com/products/ip-modules/can-protocols/)",
+      "answer": "**经典 CAN 每帧最多 8 字节，全帧使用同一个位速率。CAN FD 每帧最多 64 字节，并可通过 BRS 在数据阶段提高位速率。** FD 的仲裁阶段仍使用各节点共同配置的名义位速率。超过 8 字节时，DLC 对应的是一组规定的长度，例如 12 或 16 字节，填充方式由上层协议定义。 [Bosch CAN 协议说明](https://www.bosch-semiconductors.com/products/ip-modules/can-protocols/)",
       "lesson": "**为什么能给载荷提速，仲裁却还用原速率？**\n\n假设应用每次要发 24 字节的状态。经典 CAN 的一帧只能装 8 字节，应用通常要拆为多帧，每帧都要经历一次仲裁及各自的帧开销。CAN FD 可以把这种载荷装进一帧，减少重复开销。更大的载荷和更高的数据位速率是两项可以分别理解的能力。\n\n仲裁时，多个节点可能同时驱动总线，并且要在同一位时间内读回总线电平，判断是否让出。这一阶段继续使用共同的名义位速率。仲裁后只有获胜发送者继续发载荷，开启位速率切换（BRS）时，帧的数据阶段可使用更快的配置。关闭 BRS 仍可发 CAN FD 的长载荷。\n\n**看抓包时怎么认。** 先看有没有 CAN FD 格式，再看 BRS 标志，最后看解码后的载荷字节数。用 24 字节的例子画出一条 FD 帧，再比较把同样应用数据拆成三条 8 字节的经典帧时，仲裁要发生几次。 [Bosch CAN 协议说明](https://www.bosch-semiconductors.com/products/ip-modules/can-protocols/)\n\n```text\n名义速率：[仲裁] → 可选较高速率：[数据] → 帧结束\n```",
       "followLabel": "追问 · 只有一端支持 FD，能直接向经典 CAN 网络发送 FD 帧吗？",
       "follow": "要先确认总线上所有相关控制器对 FD 帧的兼容能力，传统控制器可能把 FD 帧判为错误。"
@@ -873,7 +873,7 @@ window.practiceContent = {
       "title": "RS-485 和 Modbus RTU 是什么关系？",
       "topic": "Modbus 与 RS-485",
       "priority": true,
-      "answer": "RS-485 定义差分电气接口。Modbus RTU 定义串行报文的地址、功能码、数据和 CRC 等格式，常跑在两线半双工 RS-485 上。两端还要对齐波特率、校验位和停止位。 [Modbus 串行规范](https://www.modbus.org/file/secure/modbusoverserial.pdf)",
+      "answer": "**Modbus RTU 是串行报文协议，常借助 RS-485 电气接口传输。** RTU 规定字节怎样组成地址、功能码、数据和 CRC。RS-485 规定这些字节流如何以差分信号在 A/B 线上传送。用两线半双工时，还要配对 UART 的波特率、校验位和停止位，并正确切换收发方向。 [Modbus 串行规范](https://www.modbus.org/file/secure/modbusoverserial.pdf)",
       "lesson": "**为什么 A/B 上有波形，从站还是没回应？**\n\n假设主站要读取 1 号设备的第一个保持寄存器。应用先决定「发给谁、读哪类数据、读几个」。Modbus RTU 把这些内容排成地址、功能码、报文数据与 CRC。UART 再把每个字节按约定的波特率和起始位、校验位、停止位发出。RS-485 收发器最后把 UART 逻辑电平送到 A/B 差分线上。\n\n因此，看到 A/B 有跳变，只验证了收发器至少在驱动总线。要知道从站为什么没收对，还要沿图往回检查。比如主站用 8E1，而从站按不同的校验方式解码，串口字节可能就错了。两边串口参数一致但站号发错时，字节都能解出来，目标从站仍不会回应。\n\n**什么时候切换方向。** 半双工发送时，可以同时看主站 UART 的 TX 和收发器 DE。如果 DE 在末字节的停止位结束前撤掉，最后一段会从总线上消失，从站就可能得到残帧。DMA 通知最后一个字节已搬给 UART 后，还要等 UART 完成线上发送。 [Modbus 串行规范](https://www.modbus.org/file/secure/modbusoverserial.pdf)\n\n```text\n应用参数 → Modbus RTU 字节 → UART → RS-485 收发器 → A/B\n```",
       "followLabel": "追问 · 发请求后切换 RS-485 方向，什么时候撤销 DE？",
       "follow": "等 UART 移位寄存器把最后一个停止位发完，再按硬件要求释放发送方向并接收响应。DMA 搬运完成时，最后字节可能还在 UART 内。"
@@ -883,7 +883,7 @@ window.practiceContent = {
       "title": "Modbus RTU 如何划分帧、校验数据？",
       "topic": "Modbus 与 RS-485",
       "priority": true,
-      "answer": "RTU 使用帧间静默划分帧。规范规定典型低速条件按至少 3.5 字符时间分隔，帧内间隔超过 1.5 字符时间时按规则处理不完整帧。波特率高于 19200 时，规范推荐固定 750 µs 和 1.75 ms。每个字符的时长取决于串口配置，CRC 在报文中低字节先发。 [Modbus 串行规范](https://www.modbus.org/file/secure/modbusoverserial.pdf)",
+      "answer": "**RTU 用串口线的静默时间划帧，用 CRC-16 校验内容。** 在不高于 19200 baud 时，帧间静默至少要达到 3.5 个字符时间，帧内两字符间的静默超过 1.5 个字符时间会使当前帧不完整。更高波特率推荐用固定的 1.75 ms 和 750 µs 分别作为这两个阈值。收齐后对地址、功能码和数据计算 CRC-16，跟帧尾携带的 CRC 对比，帧尾先传低字节。 [Modbus 串行规范](https://www.modbus.org/file/secure/modbusoverserial.pdf)",
       "lesson": "**收到一串字节，接收器怎么知道哪里结束？**\n\nRTU 没有通用的帧尾字节。想象你在波形上看到了 `01 03 00 00 00 01 84 0A`，接收器先记录字节与时间间隔。9600 baud、8E1 的一个字符含 1 个起始位、8 个数据位、1 个校验位、1 个停止位，因此耗时 `11 / 9600` 秒，约 1.146 ms。乘 1.5 得到约 1.72 ms，乘 3.5 得到约 4.01 ms。\n\n如果相邻字节之间只空了 1 ms，接收器可继续收这一帧。如果中途空了 2 ms，已超过约 1.72 ms，却还不到可开始下一帧的静默阈值，应把这条残帧判为不完整，等下一段合规的帧间静默重新同步。如果最后一个字节后静默超过约 4.01 ms，才把已经收齐的内容交给后续校验。对前六个字节计算得到的 CRC 数值是 `0x0A84`，线上先低后高，帧尾是 `84 0A`。\n\n**在图上试。** 选 9600 baud，把间隙依次放在 1 ms、2 ms、4.1 ms，看「继续接收」「当前帧中断」「已有帧边界」三种判定。若字节流由驱动分批交付，分帧应依据可靠的线上空闲或接收时间信息，应用取得两批数据之间的时间也可能包含调度延迟。 [Modbus 串行规范](https://www.modbus.org/file/secure/modbusoverserial.pdf)\n\n```text\n帧 A： addr func data CRC  ── 间隔 ≥ 3.5 字符 ──  帧 B\n```",
       "followLabel": "追问 · 收到的 CRC 错了，还要回异常响应吗？",
       "follow": "破损帧一般丢弃。异常响应适用于已正确接收并识别、但无法正常执行的请求。"
@@ -893,7 +893,7 @@ window.practiceContent = {
       "title": "线圈、输入寄存器和保持寄存器怎么区分？",
       "topic": "Modbus 与 RS-485",
       "priority": true,
-      "answer": "线圈是可读写位，离散输入是只读位，输入寄存器是只读的 16 位值，保持寄存器是可读写的 16 位值。常见功能码 `01` 读线圈、`03` 读保持寄存器、`04` 读输入寄存器；PDU 中地址从 0 起算。 [Modbus 应用协议](https://www.modbus.org/file/secure/modbusprotocolspecification.pdf)",
+      "answer": "**用位宽和访问权限区分。线圈是可读写的 1 位，输入寄存器是只读的 16 位，保持寄存器是可读写的 16 位。** 此外还有只读的 1 位离散输入。功能码选择数据区域和动作，例如 `01` 读线圈、`03` 读保持寄存器、`04` 读输入寄存器。报文中的地址是对应区域内从 0 开始的偏移。 [Modbus 应用协议](https://www.modbus.org/file/secure/modbusprotocolspecification.pdf)",
       "lesson": "**地址都写 0，为什么能读到不同的数据？**\n\n设一台设备有三个数据点。继电器状态是一位且允许写，可放在线圈。温度测量值是只读的 16 位数，可放在输入寄存器。温度设定值是可读写的 16 位数，可放在保持寄存器。每个区域都有自己的索引 0，功能码先选区域和动作，报文里的偏移再选其中的一项。\n\n例如设备文档把第一项保持寄存器写作 40001，要读它的一项请求 PDU 是 `03 00 00 00 01`。`03` 是读保持寄存器，接着的 `00 00` 是从第一项开始，最后的 `00 01` 是读一项。若设备返回 `03 02 00 FA`，`02` 表示后边有两个数据字节，`00 FA` 是这个寄存器的原始值 250。若这项参数规定按 0.1°C 缩放，应用才解释为 25.0°C。\n\n**自己换一个量。** 若改读第一项输入寄存器，偏移仍是 0，要把功能码改成 `04`。遇到读不到或读到邻项，先核对文档用了显示编号还是零基偏移，再核对功能码。 [Modbus 应用协议第 6.3 节](https://www.modbus.org/docs/Modbus_Application_Protocol_V1_1b3.pdf#page=15)\n\n```text\n手册 40001 → 保持寄存器 → 功能码 03 → 偏移 0\n```",
       "followLabel": "追问 · 手册写 40001，报文地址应该填多少？",
       "follow": "在采用传统 4xxxx 编号且 40001 是首个保持寄存器的约定中，功能码 03 请求地址填 0。实际以设备手册的地址基准为准。"
@@ -903,18 +903,18 @@ window.practiceContent = {
       "title": "Modbus TCP 与 RTU 的报文差在哪？",
       "topic": "Modbus 与 RS-485",
       "priority": false,
-      "answer": "两者都携带功能码和数据组成的 Modbus PDU。RTU 使用串行地址与 CRC。TCP 版本在 PDU 前加 MBAP 头，包含事务 ID、协议 ID、长度和单元 ID，使用长度解析 TCP 字节流。网关可用单元 ID 路由到串行设备。 [Modbus TCP 实施指南](https://www.modbus.org/file/secure/messagingimplementationguide.pdf)",
+      "answer": "**线上的封装不同。RTU 是 `设备地址 + PDU + CRC-16`，Modbus TCP 是 `MBAP 头 + PDU`，帧尾没有 RTU 的 CRC。** PDU 都由功能码与数据构成。TCP 的 MBAP 头包括事务 ID、协议 ID、长度和单元 ID。事务 ID 用来关联请求和响应，长度用于从 TCP 字节流里找到消息边界。 [Modbus TCP 实施指南](https://www.modbus.org/file/secure/messagingimplementationguide.pdf)",
       "lesson": "**同一条读请求换到 TCP，哪些字节要改？**\n\n设请求 PDU 始终是 `03 00 00 00 01`，即从零偏移开始读一个保持寄存器。用 RTU 发给地址 1 时，在线上看到 `01 03 00 00 00 01 84 0A`，首字节是地址，最后两字节是串行 CRC。用 TCP 版本，假设事务 ID 为 `0x002A`，整条消息是 `00 2A 00 00 00 06 01 03 00 00 00 01`。前两字节匹配这次请求，接着的两个零字节是协议 ID，`00 06` 说明后面还有 6 字节，也就是 1 字节 Unit ID 加 5 字节 PDU。标准 Modbus TCP 消息尾没有 RTU 的 CRC。\n\n**为什么有长度还要缓存？** 接收方可能第一读只拿到 `00 2A 00`，连长度字段都还没读到。后面凑满前 6 字节，才知道整条需要 `6 + 6 = 12` 字节。缓冲区够 12 字节时取出整条，若后面又带来下一条的两个字节，就保留给下一轮。RTU 侧用串口静默判断边界，TCP 侧用 MBAP 长度判断。\n\n**手算一个回包。** 若 PDU 是 `03 02 00 FA`，有 4 字节，加上 Unit ID 后长度字段应填 `00 05`，总长是 11 字节。 [Modbus TCP 实施指南](https://www.modbus.org/docs/Modbus_Messaging_Implementation_Guide_V1_0b.pdf#page=32)\n\n```text\nTCP 字节流：[MBAP][PDU][MBAP][PDU]\n一次 read： [前半段]；下次可能接收上一帧尾和下一帧头\n```",
       "followLabel": "追问 · 一次 TCP 读取可能只得到半个 MBAP 头吗？",
-      "follow": "可能。先缓存到能读出长度，再等完整消息；还需处理同一批输入里有多条消息。"
+      "follow": "可能。先缓存到 MBAP 的长度字段可读，计算整条消息所需字节数，再等消息完整。一批输入里若有多条消息，就持续解析，并保留最后一条的残余字节。"
     },
     {
       "id": "58",
       "title": "读到 Modbus 32 位浮点数不合理，怎么排查？",
       "topic": "Modbus 与 RS-485",
       "priority": false,
-      "answer": "先核对寄存器地址和数据类型，打印两个 16 位寄存器的原始值。单个寄存器的传输字节顺序按规范，多寄存器组成 32 位值的寄存器先后顺序应以设备手册约定为准。也要确认缩放、符号和单位。 [Modbus 应用协议](https://www.modbus.org/file/secure/modbusprotocolspecification.pdf)",
-      "lesson": "**怎样区分读错字序和对数值做错转换？**\n\n假设仪表屏上显示 25.0，你读到连续两个寄存器，线上数据字节是 `41 C8 00 00`。先把每个 16 位寄存器按高字节、低字节还原成 `0x41C8` 和 `0x0000`。如果设备手册规定「高 16 位字在前」，两者拼成 `0x41C80000`，按照 IEEE 754 单精度位模式解释就是 25.0。如果把高低字放反了，就变成 `0x000041C8`，浮点解释会得到一个极小的数。\n\n这一步要区分两种 C 操作。把整数 `0x41C80000` 强制转换为 `float`，得到的是那个大整数所表示的数值对应的浮点近似。这里需要的是让浮点按同一组 32 位来读取，应在确认目标 `float` 采用该 32 位格式后按位复制。若设备手册实际写的是定点整数，应该还原符号并乘比例，不能按浮点位模式解释。\n\n**怎么验证。** 同时打印原始字节、两个寄存器和拼接后的 32 位十六进制值，再与一个可控的已知读数核对。用 `0x1234` 和 `0x5678` 这种四字节都不同的模式，最容易看出寄存器顺序是否反了。 [Modbus 应用协议第 6.3 节](https://www.modbus.org/docs/Modbus_Application_Protocol_V1_1b3.pdf#page=15)\n\n```text\n寄存器 A = 0x1234，B = 0x5678\n高字在前：A B；低字在前：B A\n```",
+      "answer": "**先抓原始响应核对地址、数量和数据类型，再按设备手册拼两个 16 位寄存器，最后按规定的格式解释 32 位结果。** 单个寄存器高字节先传，两个寄存器谁放高 16 位要查设备约定。设备若返回 IEEE 754 单精度浮点，应按位解释。若返回缩放整数，则按符号、单位和比例换算。 [Modbus 应用协议](https://www.modbus.org/file/secure/modbusprotocolspecification.pdf)",
+      "lesson": "**怎样区分读错字序和对数值做错转换？**\n\n假设仪表屏上显示 25.0，你读到连续两个寄存器，线上数据字节是 `41 C8 00 00`。先把每个 16 位寄存器按高字节、低字节还原成 `0x41C8` 和 `0x0000`。如果设备手册规定「高 16 位字在前」，两者拼成 `0x41C80000`，按照 IEEE 754 单精度位模式解释就是 25.0。如果把高低字放反了，就变成 `0x000041C8`，浮点解释会得到一个极小的数。\n\n这一步要区分两种 C 操作。把整数 `0x41C80000` 强制转换为 `float`，得到的是那个大整数所表示的数值对应的浮点近似。这里需要让浮点按同一组 32 位来读取。确认目标的 `float` 为 IEEE 754 单精度且与 `uint32_t` 字节布局配套后，可用 `memcpy` 把位模式复制给 `float` 变量。若手册写的是定点整数，应还原符号并乘比例。\n\n**怎么验证。** 同时打印原始字节、两个寄存器和拼接后的 32 位十六进制值，再与一个可控的已知读数核对。用 `0x1234` 和 `0x5678` 这种四字节都不同的模式，最容易看出寄存器顺序是否反了。 [Modbus 应用协议第 6.3 节](https://www.modbus.org/docs/Modbus_Application_Protocol_V1_1b3.pdf#page=15)\n\n```text\n寄存器 A = 0x1234，B = 0x5678\n高字在前：A B；低字在前：B A\n```",
       "followLabel": "追问 · 用什么数据验证字序？",
       "follow": "用已知原始值且四个字节容易区分的数据，对照手册预期逐字节核算。"
     },
@@ -923,7 +923,7 @@ window.practiceContent = {
       "title": "TCP 和 UDP 的区别，设备端怎么选？",
       "topic": "计算机网络",
       "priority": true,
-      "answer": "TCP 提供有连接、按序可靠的字节流，包含重传、流量控制和拥塞控制。UDP 保留报文边界，协议本身不保证到达、顺序或去重。配置下发需要顺序和可靠交付时常选 TCP，周期遥测若能容忍少量丢失，可以考虑 UDP 并明确业务如何检测丢包。 [TCP RFC 9293](https://www.rfc-editor.org/rfc/rfc9293) · [UDP RFC 768](https://www.rfc-editor.org/rfc/rfc768)",
+      "answer": "**TCP 提供可靠、有序的字节流，UDP 提供保留消息边界的数据报，交付和顺序由应用按需保障。** 设备下发配置若依赖有序交付，通常选 TCP 并定义应用消息边界和执行回执。周期遥测若可以跳过旧样本，则可选 UDP，用序号识别丢包、乱序和重复。这两种选择对应的区别是丢失的数据是否必须重传，以及新数据是否可以先用。 [TCP RFC 9293](https://www.rfc-editor.org/rfc/rfc9293) · [UDP RFC 768](https://www.rfc-editor.org/rfc/rfc768)",
       "lesson": "**为什么同一台设备可以同时用 TCP 和 UDP？**\n\n想象控制台先发「点亮」，再发「关灯」。如果只收到第一条或两条顺序反了，灯的最终状态就可能不对。把命令放在同一条 TCP 连接上，应用读到的是有序字节。TCP 可以尝试重传缺失的数据，前面的字节仍有缺口时，后面的字节不能作为独立的新消息提前交给应用。即使传输确认了数据，应用仍要判断命令是否合法并实际驱动灯，所以控制台若要确认动作完成，还需要匹配的业务回执。\n\n再看每 100 ms 一次的温度上报。显示端收到了样本 100 和 102，却没收到 101。如果业务只要求最新读数，102 到了就能更新，无须等旧数据。用 UDP 时，一条上报保留为独立数据报，应用可以借序号识别缺号、乱序或重复。若业务必须连续记录每个样本，则光选择 UDP 并附序号还不足以补齐数据。\n\n**复盘方法。** 给某条消息设一个晚于到达就没价值的时间点，再问「上一条丢失时，下一条可以先用吗」。这个判断比单背「TCP 可靠、UDP 快」更能解释为何选择某种传输与应用策略。 [TCP RFC 9293](https://www.rfc-editor.org/rfc/rfc9293) · [UDP RFC 768](https://www.rfc-editor.org/rfc/rfc768)\n\n```text\n灯控：发送 → 可靠字节流 → 执行 → 应用回执\n遥测：序号 100 → 101 缺失 → 102 仍可使用\n```",
       "followLabel": "追问 · TCP 写入成功代表远端设备执行动作了吗？",
       "follow": "一般只说明本地协议栈接收了数据。需要确认执行结果时，应定义应用层响应。"
@@ -933,8 +933,8 @@ window.practiceContent = {
       "title": "TCP 三次握手做了什么？断开一定有四个包吗？",
       "topic": "计算机网络",
       "priority": true,
-      "answer": "握手的 SYN、SYN+ACK、ACK 交换初始序列号并确认双方的同步状态。连接的两个发送方向分别关闭，FIN 与 ACK 可以合并，所以抓包里不一定恰好四个包。 [TCP RFC 9293](https://www.rfc-editor.org/rfc/rfc9293)",
-      "lesson": "**第三次握手多确认了什么？**\n\n假设客户端初始序号是 100，服务端是 800。第一条 SYN 告诉服务端客户端从 100 开始。第二条 SYN+ACK 的 `ack=101` 表示下一步期望客户端从 101 发数据，`seq=800` 同时提出了服务端自己的初始序号。客户端见到这条消息后，已经知道服务端收到自己的 SYN，也知道了对方的序号。服务端此时还无法知道自己的 SYN 是否到达，所以需要第三条消息带回 `ack=801`。即使 SYN 不带业务数据，它也占一个序号位置，这就是为什么这里都加 1。\n\n连接建立后两个发送方向可以独立关闭。比如客户端先发 FIN，意思是「我这一方向已经发完」，还能继续接收服务端最后的结果。服务端可以先用 ACK 确认该 FIN，业务稍后结束时再发送自己的 FIN。若服务端已经准备好关闭，确认和自己的 FIN 可以放在同一条消息里，因此抓包的数量会因时序不同而变化。\n\n**对着图检查。** 抓包工具有时默认显示相对序号。看 `SYN`、`ACK`、`FIN` 标志和确认的对应关系即可。假设中间这条 SYN+ACK 丢了，想一想服务端会缺少哪项确认，为什么还不能认定握手结束。 [TCP RFC 9293](https://www.rfc-editor.org/rfc/rfc9293)\n\n```text\nA ── SYN x ──→ B\nA ←─ SYN y / ACK x+1 ─ B\nA ── ACK y+1 ─→ B\n```",
+      "answer": "**三次握手让双方交换各自的初始序列号，并确认对方已经收到自己的序列号。正常断开也不一定恰好四个包。** 第一个 SYN 给出客户端序号，SYN+ACK 给出服务端序号并确认客户端，最后一个 ACK 确认服务端。关闭时两个发送方向分别用 FIN 结束，接收方各自用 ACK 确认。己方 FIN 可以和对对方 FIN 的 ACK 合发。 [TCP RFC 9293](https://www.rfc-editor.org/rfc/rfc9293)",
+      "lesson": "**第三次握手多确认了什么？**\n\n假设客户端初始序号是 100，服务端是 800。第一条 SYN 告诉服务端客户端从 100 开始。第二条 SYN+ACK 的 `ack=101` 表示下一步期望客户端从 101 发数据，`seq=800` 同时提出了服务端自己的初始序号。客户端见到这条消息后，已经知道服务端收到自己的 SYN，也知道了对方的序号。服务端此时还无法知道自己的 SYN 是否到达，所以需要第三条消息带回 `ack=801`。即使 SYN 不带业务数据，它也占一个序号位置，这就是为什么这里都加 1。\n\n连接建立后两个发送方向可以独立关闭。比如客户端先发 FIN，意思是「我这一方向已经发完」，还能继续接收服务端最后的结果。服务端可以先用 ACK 确认该 FIN，业务稍后结束时再发送自己的 FIN。若服务端已经准备好关闭，确认和自己的 FIN 可以放在同一条消息里，因此抓包的数量会因时序不同而变化。\n\n**对着图检查。** 抓包工具有时默认显示相对序号。看 `SYN`、`ACK`、`FIN` 标志和确认的对应关系即可。假设最后一个 ACK 未到达，想一想服务端还缺少什么证据，为什么客户端和服务端可能暂时处在不同的连接状态。 [TCP RFC 9293](https://www.rfc-editor.org/rfc/rfc9293)\n\n```text\nA ── SYN x ──→ B\nA ←─ SYN y / ACK x+1 ─ B\nA ── ACK y+1 ─→ B\n```",
       "followLabel": "追问 · `CLOSE_WAIT` 长期不消失说明什么？",
       "follow": "本端已经收到对端的 FIN，还在等待本地应用关闭该连接。先检查读取到结束和异常路径是否都完成关闭。"
     },
@@ -943,7 +943,7 @@ window.practiceContent = {
       "title": "TCP 为什么会出现所谓粘包、拆包？",
       "topic": "计算机网络",
       "priority": true,
-      "answer": "TCP 提供字节流，不保留应用每次发送的边界。一次读取可能得到多条消息或半条消息。应用协议可用长度字段、固定长度或带转义规则的分隔符做分帧。 [TCP RFC 9293](https://www.rfc-editor.org/rfc/rfc9293)",
+      "answer": "**粘包和拆包是因为 TCP 只按顺序交付字节，应用的一次发送和一次读取之间没有消息边界。** 一条消息可能分几次被读到，多条消息也可能在一次读取里连续返回。应用要自行规定边界，例如用长度字段，并保留未读齐的部分。 [TCP RFC 9293](https://www.rfc-editor.org/rfc/rfc9293)",
       "lesson": "**发送两次，为什么接收也不能按两次来写？**\n\n假设发送方两次调用写入，分别送出 `[3][a][b][c]` 和 `[2][d][e]`，首字节为载荷长度。TCP 保证有序交付这些字节。接收方首次读取时可能只取得长度 3 和 `a`，因为这次调用只能拿到当前可读的数据，或者调用方给出的缓冲区本就较小。TCP 不会等凑齐你的应用消息再让一次读取返回。\n\n把接收过程手推两轮。收到 `[3][a]` 时，已知道这条消息应有 `1 + 3 = 4` 字节，现在只有 2 个，全部留在缓冲区。随后收到 `[b][c][2][d][e]`，追加后先取前 4 个交给应用，缓冲区剩下 `[2][d][e]`，再根据长度 2 解出第二条。若第二次最后只读到 `d`，第二条仍留在缓冲区，等待 `e`。\n\n**怎么验证。** 在图里用同一组数据试三种读法。按 `1 + 2 + 4` 逐步读、一次读完 7 字节、按 `2 + 5` 在第二次一起读出第一条的尾部和第二条。三种最终都应该产出 `abc` 和 `de`。如果解析器只在一次读取后尝试解一条，后面的完整消息就可能一直积在缓冲区里。 [TCP RFC 9293](https://www.rfc-editor.org/rfc/rfc9293)\n\n```text\n协议：[3][abc][2][de]\n读取：[3][a] | [bc][2][de]\n```",
       "followLabel": "追问 · 用长度字段时要校验哪些条件？",
       "follow": "检查最小头部、最大帧长和长度计算溢出，缓存未完成的帧并限制占用。"
@@ -953,7 +953,7 @@ window.practiceContent = {
       "title": "IP、MAC、子网掩码、默认网关分别解决什么？",
       "topic": "计算机网络",
       "priority": false,
-      "answer": "MAC 用于本地链路的帧投递，IP 供网络层路由。子网前缀和路由表用于选择下一跳，在典型 IPv4 以太网上用 ARP 查询下一跳链路地址。直连目标通常解析目标地址，跨网段则通常解析网关地址。 [ARP RFC 826](https://www.rfc-editor.org/rfc/rfc826)",
+      "answer": "**IP 地址标识网络层端点，路由按目的 IP 选择下一跳。目的 MAC 决定这一跳把以太网帧交给哪个接口。子网掩码划出 IPv4 的网络部分，默认网关在没有更具体路由时充当下一跳。** 目标在直连网段时，通常用 ARP 查目标的 MAC。若走默认路由，则查默认网关的 MAC，IP 包的目的地址仍指向原目标。 [ARP RFC 826](https://www.rfc-editor.org/rfc/rfc826)",
       "lesson": "**同一台设备发两次，为什么抓到的 MAC 不同？**\n\n假设开发板是 `192.168.10.20/24`，默认网关是 `192.168.10.1`。它想给 `192.168.10.50` 发消息。路由表有一条直连的 `192.168.10.0/24`，匹配后直接在这段以太网上用 ARP 查 `192.168.10.50` 的 MAC。发出的以太网帧的目标 MAC 属于这台设备，IP 包的目标仍是 `192.168.10.50`。\n\n换成目标 `192.168.20.50`，假设没有更具体的路由。直连前缀不匹配，走默认网关。板子需要 ARP 查询 `192.168.10.1` 的 MAC，以太网帧先交给网关，IP 包里写的目的地依旧是 `192.168.20.50`。网关收到后会重新选择下一跳，再在下一段链路构造适合那一步的帧。\n\n**怎么验证。** 在开发板网口抓一次本地流量和一次跨网段流量，分别检查帧头里的目标 MAC 与 IP 头里的目标地址。若邻居缓存已有结果，可能不再看到新的 ARP 查询。这个例子按普通路由解释首跳，不依赖是否在后续路径做地址转换。 [ARP RFC 826](https://www.rfc-editor.org/rfc/rfc826)\n\n```text\n目标 IP：远端主机\n首跳帧：设备 MAC → 网关 MAC → 后续网络\n```",
       "followLabel": "追问 · 设备能访问同网段，但访问不了外网，先查什么？",
       "follow": "查是否有正确默认路由、网关能否到达。用数值地址和域名分别测试，以区分路由问题和名字解析问题。"
@@ -963,7 +963,7 @@ window.practiceContent = {
       "title": "DHCP 和 DNS 各做什么？",
       "topic": "计算机网络",
       "priority": false,
-      "answer": "DHCP 给设备租用地址，通常也下发掩码、网关和 DNS 配置。DNS 负责根据名字查询相关记录，例如服务地址。运行时间较长的设备还要处理租约更新、网口断开和重新接入。 [DHCP RFC 2131](https://www.rfc-editor.org/rfc/rfc2131) · [DNS RFC 1034](https://www.rfc-editor.org/rfc/rfc1034)",
+      "answer": "**DHCP 让设备自动取得自己的网络配置，DNS 让应用按名字查到要访问的服务地址。** DHCP 通常会租用本机 IP，并下发掩码、网关和 DNS 服务器地址。设备获得配置后，可以向 DNS 服务器查询目标域名，再去连接返回的 IP。 [DHCP RFC 2131](https://www.rfc-editor.org/rfc/rfc2131) · [DNS RFC 1034](https://www.rfc-editor.org/rfc/rfc1034)",
       "lesson": "**插上网线后，设备靠什么找到服务端？**\n\n假设一台采集板刚接入网络，配置为自动获取地址。它在尚未知道自己可用地址时先发 DHCP Discover，服务端提出可用配置（Offer），采集板请求使用相应地址（Request），收到确认（ACK）后建立租约。拿到的配置可以包括本机地址、子网掩码、默认网关和供它查询的 DNS 服务器地址。租约到期前还应更新，所以运行一段时间后的网络异常也可能出在续租阶段。\n\n应用现在要访问 `gateway.example`，它把名字交给 DNS 查询，得到一个或多个地址，再根据路由向选用的地址连接业务端口。能触达网关或某个数字 IP 时，配置和部分路径已经能工作，仍需分别确认 DNS 服务器是否可达、查询是否有回应，以及返回地址是不是预期的服务。\n\n**分两步排查。** 网口接入后先看设备是否真的取得租约和网关配置，再检查域名解析与业务连通。对比同网络里另一台设备时，把它实际得到的 DNS 地址与查询结果也一起对上。 [DHCP RFC 2131](https://www.rfc-editor.org/rfc/rfc2131) · [DNS RFC 1034](https://www.rfc-editor.org/rfc/rfc1034)\n\n```text\nDHCP → IP/网关/DNS 配置 → 查询域名 → 连接服务端\n```",
       "followLabel": "追问 · 能 ping 到服务器 IP 但域名失败，下一步查什么？",
       "follow": "核对实际获得的 DNS 地址与可达性、查询返回结果和本机缓存。用同一网络里的其他客户端做对照。"
@@ -973,8 +973,8 @@ window.practiceContent = {
       "title": "设备能 ping 通服务端，却连不上业务端口，怎么排查？",
       "topic": "计算机网络",
       "priority": false,
-      "answer": "把问题分成地址解析、路由、传输层连接和应用协议。先确认业务 IP 与端口，再看握手。SYN 重试无响应、收到 RST、握手完成后业务超时分别指向不同阶段。结合两端抓包和服务端日志确定数据停在哪。 [TCP RFC 9293](https://www.rfc-editor.org/rfc/rfc9293)",
-      "lesson": "**同样是连不上，哪些证据指向不同的层？**\n\n假设采集板能收到服务器的 ping 回复，但连接团队自己的采集服务一直失败。ping 验证的是这次 ICMP 探测有来回，业务还要求访问预期的目标地址和端口，并且完成 TCP 握手。先从应用日志核对它到底连接了哪个 IP 和端口，确认与能 ping 通的是同一台，再对照自有设备和服务端的抓包。\n\n若板子反复发 SYN 没有看到回应，比较服务器是否也收到 SYN。如果服务器没看到，查经过的网络路径和通信策略。如果服务器收到 SYN 并发出 SYN+ACK，但板子没看到，继续查回程。若收到的是 RST，说明某处显式拒绝了这次连接，核对它来自哪一端以及服务是否监听该地址和端口。若三次握手完整，连接这一关已通过，再对照业务发送的内容和服务端的处理日志。\n\n**自己对一段时间线。** 假设 `0 ms` 发送 SYN、`8 ms` 收到 SYN+ACK、`9 ms` 发出 ACK，随后应用请求等了 5 秒。先到服务端确认请求是否进入应用与是否生成回复，这比在 TCP 建连配置上反复调超时更贴近当前证据。 [TCP RFC 9293](https://www.rfc-editor.org/rfc/rfc9293)\n\n```text\n解析 → 路由 → TCP 握手 → 业务请求/响应\n```",
+      "answer": "**先核对应用实际连接的 IP、端口和协议，再看服务器是否在该地址和端口监听。** Ping 能通说明那次 ICMP 探测有来回。若是 TCP，抓两端握手，SYN 无回复就定位请求或回程在哪断掉，RST 就检查拒绝来源和监听配置，握手成功则继续看应用请求和响应。若是 UDP，则检查数据报到达及业务回复。 [TCP RFC 9293](https://www.rfc-editor.org/rfc/rfc9293)",
+      "lesson": "**同样是连不上，哪些证据指向不同的层？**\n\n假设采集板能收到服务器的 ping 回复，但连接团队自己的采集服务一直失败。ping 验证的是这次 ICMP 探测有来回，业务还要求访问预期的目标地址和端口，并且完成 TCP 握手。先从应用日志核对它到底连接了哪个 IP 和端口，确认与能 ping 通的是同一台，再对照自有设备和服务端的抓包。\n\n若板子反复发 SYN 没有看到回应，比较服务器是否也收到 SYN。如果服务器没看到，查经过的网络路径和通信策略。如果服务器收到 SYN 并发出 SYN+ACK，但板子没看到，继续查回程。若 SYN 的回应是 RST，说明某处显式拒绝了这次连接，核对它来自哪一端以及服务是否监听该地址和端口。若三次握手完整，连接这一关已通过，再对照业务发送的内容和服务端的处理日志。\n\n**自己对一段时间线。** 假设 `0 ms` 发送 SYN、`8 ms` 收到 SYN+ACK、`9 ms` 发出 ACK，随后应用请求等了 5 秒。先到服务端确认请求是否进入应用与是否生成回复，这比在 TCP 建连配置上反复调超时更贴近当前证据。 [TCP RFC 9293](https://www.rfc-editor.org/rfc/rfc9293)\n\n```text\n解析 → 路由 → TCP 握手 → 业务请求/响应\n```",
       "followLabel": "追问 · 为什么重连要加退避和随机抖动？",
       "follow": "可减少长时间故障时的无效请求，也避免大量设备刚恢复就同时重连。"
     },
@@ -983,8 +983,8 @@ window.practiceContent = {
       "title": "用户态、内核态和系统调用是什么关系？",
       "topic": "操作系统",
       "priority": true,
-      "answer": "用户程序受 CPU 权限级和内存保护限制。需要内核服务时，通过系统调用入口进入内核，由内核检查参数和权限、完成操作后返回。陷入内核可以仍在同一任务上下文里，调度切换是另一回事。",
-      "lesson": "**进入内核不等于切换任务**\n\n以用户进程读串口为例。应用有文件描述符和接收缓冲区的地址，驱动却要访问内核维护的队列和设备状态。CPU 用权限级和内存映射限制应用直达这些资源。应用通过系统调用的受控入口，把「读哪个描述符、写到哪里、最多读多少」交给内核。\n\n**沿图分两次走。** 情况一，串口接收队列已有数据。内核检查参数和访问条件，把数据交给调用者，随后返回同一线程继续跑，执行权限发生了切换。情况二，描述符是阻塞的且没有数据。内核把调用者放进等待状态，调度器就可以选别的就绪线程。数据到达后，原线程被唤醒并在获得运行机会后完成读取。\n\n**用两个不同的问题记忆。** 「CPU 此刻以什么权限执行？」回答用户态或内核态。「CPU 此刻在跑哪个线程？」回答调度归属。如果读的是已到达的字节，权限可能变化，线程也完全可能前后一致。\n\n```text\n用户线程 → 系统调用 → 内核\n                        ├─ 数据就绪 → 返回原线程\n                        └─ 等待数据 → 可能调度另一线程\n```",
+      "answer": "**用户态和内核态是不同的 CPU 权限级，系统调用是用户程序请求内核服务的受控入口。** 调用时 CPU 转入内核执行，内核检查参数和权限，处理后回到用户态。进入内核可以仍由原线程执行，只有需要等待或发生其他调度条件时才可能换线程。",
+      "lesson": "**系统调用会切换执行权限，也可能让原线程继续往下走**\n\n以用户进程读串口为例。应用有文件描述符和接收缓冲区的地址，驱动却要访问内核维护的队列和设备状态。CPU 用权限级和内存映射限制应用直达这些资源。应用通过系统调用的受控入口，把「读哪个描述符、写到哪里、最多读多少」交给内核。\n\n**沿图分两次走。** 情况一，串口接收队列已有数据。内核检查参数和访问条件，把数据交给调用者，随后返回同一线程继续跑，执行权限发生了切换。情况二，描述符是阻塞的且没有数据。内核把调用者放进等待状态，调度器就可以选别的就绪线程。数据到达后，原线程被唤醒并在获得运行机会后完成读取。\n\n**用两个不同的问题记忆。** 「CPU 此刻以什么权限执行？」回答用户态或内核态。「CPU 此刻在跑哪个线程？」回答调度归属。如果读的是已到达的字节，权限可能变化，线程也完全可能前后一致。\n\n```text\n用户线程 → 系统调用 → 内核\n                        ├─ 数据就绪 → 返回原线程\n                        └─ 等待数据 → 可能调度另一线程\n```",
       "followLabel": "追问 · 一次系统调用何时可能引起调度切换？",
       "follow": "例如阻塞读取还没有数据，内核让调用者等待，并调度其他就绪任务。"
     },
@@ -993,7 +993,7 @@ window.practiceContent = {
       "title": "进程切换和线程切换通常要保存哪些现场？",
       "topic": "操作系统",
       "priority": false,
-      "answer": "切换执行流需要保存并恢复寄存器、栈指针和继续执行的位置等状态。不同进程还可能需要切换地址空间相关上下文。同一进程内的线程共享地址空间，但各有栈和寄存器状态。",
+      "answer": "**进程和线程的切换都要保存原执行流的寄存器、栈指针和恢复位置，并恢复下一个执行流的现场。** 同进程线程共享地址空间，所以通常不需要换用户页表上下文。切换到不同进程时还要切换地址空间上下文，确保相同的虚拟地址由目标进程的映射解释。",
       "lesson": "**共享地址空间仍要保存各自的寄存器**\n\n设 A 正在计算一次校验，暂存值放在寄存器里，栈指针指向自己的栈；这时轮到 B 去处理队列。B 可能早就在另一段代码里停下等待，而它用的返回地址、寄存器和栈帧与 A 都不同。只把 CPU 跳到 B 的代码里，B 就会带着 A 的临时变量和栈继续执行。\n\n**实际要保留的是「以后能接着跑」的那部分状态。** 调度路径和底层代码按体系结构保存必要寄存器与栈上下文。再恢复 B 的现场，B 便从自己先前的位置继续。程序计数器可能通过异常帧或返回路径间接恢复。线程仍在同一进程时，双方使用同一套用户虚拟地址映射，因而可以看到同一个堆对象。\n\n**把 B 换成另一个进程再推一遍。** 如果两个进程都访问数值相同的虚拟地址，它们可能对应不同内容。此时还需正确切换地址空间相关上下文。具体哪些缓存、快表项保留，取决于架构与系统策略。\n\n```text\nA 栈 / A 寄存器 → 保存 → 恢复 → B 栈 / B 寄存器\n```",
       "followLabel": "追问 · 线程切换会不会使所有缓存清空？",
       "follow": "取决于架构和实现。切换可能影响缓存命中和 TLB 命中，不能简单按全部清空估计。"
@@ -1003,8 +1003,8 @@ window.practiceContent = {
       "title": "僵尸进程和孤儿进程有什么区别？",
       "topic": "操作系统",
       "priority": false,
-      "answer": "子进程退出后，若父进程还没取走退出状态，内核一般保留少量退出信息，形成僵尸进程。父进程先退出时，仍运行的子进程会被重新托管。可用等待机制回收已经退出的子进程。 [Linux wait(2)](https://man7.org/linux/man-pages/man2/wait.2.html)",
-      "lesson": "**孩子先退出与家长先退出是两个场景**\n\n想象后台服务启动一个短命子进程去转换日志。子进程执行结束并返回退出码 `7`，父进程却只顾继续接收串口数据。退出码还要能被父进程取走，所以内核保留子进程的退出信息，直到父进程调用等待接口回收。此时子进程已经不能再运行，进程列表里仍可能保留它的记录。 [Linux wait(2)](https://man7.org/linux/man-pages/man2/wait.2.html)\n\n**交换退出顺序。** 如果父进程先退出，仍存活的子进程会被重新托管，可以继续运行。子进程后来退出，新的管理者有机会回收。孤儿描述的是亲子关系发生变化，僵尸描述的是进程已退出但退出信息还待回收。\n\n**看到很多 `Z` 状态该查什么？** 顺着父进程 PID 看是谁反复创建子进程，却没处理正常和异常退出两条回收路径。再用短命子进程反复触发，观察记录是否随父进程回收而消失。\n\n```text\n子先退出 → 等父进程回收 → 僵尸状态结束\n父先退出 → 尚存子进程被重新托管\n```",
+      "answer": "**僵尸进程已经退出，只等父进程取走退出状态。孤儿进程仍在运行，父进程已经退出，会由系统重新托管。** 前者无法继续执行，内核保留进程号和退出等信息，父进程通过等待接口回收。后者能继续执行，退出后由接管它的进程回收。 [Linux wait(2)](https://man7.org/linux/man-pages/man2/wait.2.html)",
+      "lesson": "**从退出顺序判断是僵尸还是孤儿**\n\n想象后台服务启动一个短命子进程去转换日志。子进程执行结束并返回退出码 `7`，父进程却只顾继续接收串口数据。退出码还要能被父进程取走，所以内核保留子进程的退出信息，直到父进程调用等待接口回收。此时子进程已经不能再运行，进程列表里仍可能保留它的记录。 [Linux wait(2)](https://man7.org/linux/man-pages/man2/wait.2.html)\n\n**交换退出顺序。** 如果父进程先退出，仍存活的子进程会被重新托管，可以继续运行。子进程后来退出，新的管理者有机会回收。孤儿描述的是亲子关系发生变化，僵尸描述的是进程已退出但退出信息还待回收。\n\n**看到很多 `Z` 状态该查什么？** 顺着父进程 PID 看是谁反复创建子进程，却没处理正常和异常退出两条回收路径。再用短命子进程反复触发，观察记录是否随父进程回收而消失。\n\n```text\n子先退出 → 等父进程回收 → 僵尸状态结束\n父先退出 → 尚存子进程被重新托管\n```",
       "followLabel": "追问 · 大量僵尸进程通常该检查谁？",
       "follow": "检查管理子进程的父进程是否漏掉等待或回收路径，尤其是并发退出和异常分支。"
     },
@@ -1013,7 +1013,7 @@ window.practiceContent = {
       "title": "管道、消息队列、共享内存和套接字怎么选？",
       "topic": "操作系统",
       "priority": false,
-      "answer": "管道适合本机字节流传递。消息队列适合需要消息边界的场景。共享内存允许多个进程访问同一块数据，速度潜力高，但要约定同步和数据生命周期。套接字适合本地或跨设备的双向通信。",
+      "answer": "**本地顺序字节流用管道，要保留消息边界用消息队列，高频共享大块数据可用共享内存，本机双向或跨主机通信用套接字。** 管道需要应用自己分帧。共享内存少了一些进程间搬运，但要定义同步和槽位归还。套接字是字节流还是保留消息边界，取决于类型。",
       "lesson": "**选 IPC 先问消息形状和双方位置**\n\n例如采集设备分成两个本地进程。一个持续输出日志，另一个全文处理，管道很合适，因为消费者可以按字节读，再自己识别换行。若每条消息必须保留独立边界，例如「设置采样周期 500 ms」和「立刻采一次」，消息队列可以直接表达一次投递的单位。管道读取不会替应用识别你定义的消息边界。 [Linux pipe(7)](https://man7.org/linux/man-pages/man7/pipe.7.html)\n\n**数据量变大时怎么选？** 连续把大块图像数据交给另一个本地进程，可以考虑把样本放进共享内存的槽位，只传槽号和长度。生产者先完成写入再发布槽位，消费者读完再归还，否则两边可能同时访问同一区域，或用错上一轮槽位。若消费者在另一台网关，就需要可跨设备传输的套接字，再按协议处理断连和超时。\n\n**把指针换成偏移练一次。** 两个进程里共享区域的起始地址可能不同，但从区域开头数到某个槽的偏移是一致的。用「各自的映射起点加偏移」定位，原进程的地址值就不需要传过去。\n\n```text\n流 → 管道；消息边界 → 消息队列\n共用大缓冲 → 共享内存 + 同步；跨主机 → 套接字\n```",
       "followLabel": "追问 · 共享内存传结构体指针可行吗？",
       "follow": "两个进程的映射地址可能不同。共享区内可以传相对偏移或另行定义可翻译的句柄。"
@@ -1023,7 +1023,7 @@ window.practiceContent = {
       "title": "死锁的四个必要条件是什么？怎么预防？",
       "topic": "操作系统",
       "priority": true,
-      "answer": "互斥、持有并等待、不可抢占、循环等待同时成立时可能发生死锁。可规定全局加锁顺序打破循环等待，减少持锁范围，并避免在持锁时等待可能反过来获取同一锁的操作。",
+      "answer": "**死锁的四个必要条件是互斥、持有并等待、不可抢占、循环等待。预防时可以破坏其中一个条件。** 常用做法是为所有锁规定全局获取顺序，避免 A 持锁 1 等锁 2、B 持锁 2 又等锁 1。也可以调整职责，让线程释放已有锁后再请求另一项资源，以打破持有并等待。",
       "lesson": "**把锁的依赖画成环**\n\n假设线程 A 在更新设备表之前先锁设备表，再去拿日志锁。线程 B 在写日志时先拿日志锁，又要读设备表。两条路径各自跑过单元测试，交错到一起才可能卡死。\n\n**一步一步画依赖。** A 先拿设备锁，B 先拿日志锁。接下来 A 等 B 释放日志锁，B 又等 A 释放设备锁。锁只能由一个持有者占用，这给出了互斥。双方拿着已有锁继续等，出现持有并等待。彼此无法强行夺走对方的锁，满足不可抢占。最后两个等待箭头闭环，双方都无法推进。\n\n**用图切换两种加锁顺序。** 让两边都先取设备锁，再取日志锁。一方拿不到设备锁时还没占用日志锁，另一方可以完成并释放。也可以把日志数据复制出来，先释放设备锁再写日志。验证时刻意让两个线程同时进入原先容易交错的路径，确认不再出现相互等待。\n\n```text\nA 持锁 1 ─等待→ 锁 2\nB 持锁 2 ─等待→ 锁 1\n```",
       "followLabel": "追问 · 超时是不是能彻底防止死锁？",
       "follow": "超时只在等待能够退出、且退出路径正确释放已有资源时帮助恢复。还要保证失败后数据一致。"
@@ -1033,8 +1033,8 @@ window.practiceContent = {
       "title": "互斥锁与自旋锁有什么区别？",
       "topic": "操作系统",
       "priority": false,
-      "answer": "发生竞争时，可睡眠互斥锁让等待者阻塞，自旋锁让等待者反复检查。能否睡眠、锁持有时间、CPU 核数和中断上下文会影响选择。持有自旋锁期间应该避免可能睡眠的操作。",
-      "lesson": "**自旋遇到本地 ISR 可以自己等自己**\n\n假设内核中的工作线程和本地硬件中断都需要访问同一个接收队列。队列更新很短，两执行流争用时，一个自旋等待，期望另一个很快释放。这个前提放到同一个核上，有一个容易忽略的情况。\n\n**照着图推同核中断。** 线程刚持锁就被 ISR 打断，ISR 也尝试获取同一把锁。它一直检查是否释放，可持锁线程只能在 ISR 退出后才继续执行，所以没有释放机会。在适用的内核配置和上下文中，应按平台的锁和中断规则保护这段访问，例如让可能拿同一把锁的本地硬中断在持锁现场暂缓，并在离开时恢复此前状态。 [Linux 锁类型与使用规则](https://docs.kernel.org/locking/locktypes.html)\n\n**把场景换成长时间等待。** 两个普通线程争用一个可能长时间占用的资源时，可睡眠的互斥锁让等待者交出 CPU。自旋更适合能保证很短的临界区。分析时先分别回答：等待者能睡眠吗，持锁者靠什么继续执行并释放？\n\n```text\n任务拿锁 → 被 ISR 打断 → ISR 等同一把锁\n任务不能继续 → 无法解锁\n```",
+      "answer": "**两者都提供互斥，主要区别在等待方式。可睡眠互斥锁在竞争时可让等待者阻塞并交出 CPU，自旋锁让等待者占着 CPU 反复检查。** 允许睡眠且可能等较久时，用互斥锁更合适。自旋锁适用于很短的临界区，且要保证持锁者有机会运行并尽快释放。 [Linux 锁类型与使用规则](https://docs.kernel.org/locking/locktypes.html)",
+      "lesson": "**自旋遇到本地 ISR 可以自己等自己**\n\n对两种锁来说，持有者都独占共享资源。差异出现在另一个执行流拿不到锁时。可睡眠互斥锁允许等待者让出 CPU。自旋等待会继续消耗本核的执行时间，只有持锁者还能推进并释放时才有机会结束。\n\n假设内核中的工作线程和本地硬件中断都需要访问同一个接收队列。队列更新很短，两执行流争用时，一个自旋等待，期望另一个很快释放。这个前提放到同一个核上，有一个容易忽略的情况。\n\n**照着图推同核中断。** 线程刚持锁就被 ISR 打断，ISR 也尝试获取同一把锁。它一直检查是否释放，可持锁线程只能在 ISR 退出后才继续执行，所以没有释放机会。在适用的内核配置和上下文中，应按平台的锁和中断规则保护这段访问，例如让可能拿同一把锁的本地硬中断在持锁现场暂缓，并在离开时恢复此前状态。 [Linux 锁类型与使用规则](https://docs.kernel.org/locking/locktypes.html)\n\n**把场景换成长时间等待。** 两个普通线程争用一个可能长时间占用的资源时，可睡眠的互斥锁让等待者交出 CPU。自旋更适合能保证很短的临界区。分析时先分别回答：等待者能睡眠吗，持锁者靠什么继续执行并释放？\n\n```text\n任务拿锁 → 被 ISR 打断 → ISR 等同一把锁\n任务不能继续 → 无法解锁\n```",
       "followLabel": "追问 · 同一把锁可能在任务和中断里被获取，需要考虑什么？",
       "follow": "要避免任务持锁期间被其本地中断打断、ISR 又等同一把锁的情况，按目标平台使用相应的中断保护。"
     },
@@ -1043,7 +1043,7 @@ window.practiceContent = {
       "title": "抢占、时间片和实时性怎么区分？",
       "topic": "操作系统",
       "priority": false,
-      "answer": "抢占允许更有资格运行的任务打断当前任务。时间片用于限制某个任务本轮运行多久，常用于同一调度级别下分配机会。实时性关心任务是否在截止时间前完成，应评估最坏执行时间、阻塞、调度延迟和优先级反转。",
+      "answer": "**抢占决定当前任务能否被打断，时间片决定同级任务轮流运行时每轮用多少 CPU，实时性关心任务能否在截止时间前完成。** 例如高优先级任务就绪可触发抢占，同优先级轮转可依时间片切换，但任务仍可能因锁等待或更长的执行时间而错过期限。要算的是最坏响应时间，而不仅是平均 CPU 用量。",
       "lesson": "**用截止时间看实时性**\n\n假设 ADC 每隔 10 ms 产生一次样本，控制计算需要 1 ms，要求从采样就绪到输出更新在 10 ms 内完成。即使平均 CPU 占用不高，有一次采样到达时，低优先级任务刚进入一个还需要 15 ms 才结束的共享资源临界区，控制任务仍会错过该次截止时间。\n\n**用图给延迟分账。** 样本在 `t=0` 就绪。设控制任务立即被调度，但马上需要临界区内的资源，结果阻塞 15 ms。资源释放后再执行 1 ms，`t=16 ms` 才完成，比 `t=10 ms` 晚 6 ms。如果只是一个同级任务用完时间片而让出 CPU，则属于调度份额问题。较高优先级任务就绪并打断低优先级任务，则是抢占。即便能抢占，依赖的锁和不可用资源仍可能造成等待。\n\n**如何验证改动有效？** 用同一时基在样本就绪、任务实际开始处理、拿到资源和输出更新处标点，连续施加最重的组合负载。回算每项延迟并核对最坏一轮。观测到的最大值提供测试证据，设计上还要评估未覆盖的最坏情况。\n\n```text\n任务就绪 → 等待/抢占 → 真正执行 → 完成\n从就绪到完成的最坏时间 ≤ 截止期限\n```",
       "followLabel": "追问 · 为什么 CPU 平均利用率不高也可能失约？",
       "follow": "短时负载突发、长临界区或资源争用都可能推迟关键任务。平均数掩盖了最坏响应时间。"
