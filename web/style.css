@@ -54,6 +54,9 @@ tbody tr:hover{background:#282e38}
 .breadcrumbs,.actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:15px}
 .detail-header{margin-bottom:23px}.detail-header h1{margin:7px 0 12px}.detail-header .actions{margin-bottom:0}
 .detail-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(220px,300px);gap:18px;align-items:start}
+.question-intro{padding:13px 15px;border-left:3px solid var(--green);border-radius:5px;background:#252a32}
+.question-intro h3{margin:0 0 5px;color:var(--ink);font-size:15px}
+.question-intro p{margin:0;color:var(--muted);overflow-wrap:anywhere}
 .card{padding:22px;min-width:0}.stack{display:grid;gap:14px}.prose>*+*{margin-top:12px}.prose h2{margin-top:25px}.prose h2:first-child{margin-top:0}.prose ol{padding-left:22px}.prose table{font-size:14px}.prose td,.prose th{padding:8px 10px}.prose .table-wrap{border:1px solid var(--line);border-radius:8px}
 code,pre{font-family:"IBM Plex Mono",Consolas,monospace}
 code{background:#2c313a;padding:2px 4px;border-radius:4px;font-size:.92em;overflow-wrap:anywhere}

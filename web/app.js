@@ -182,7 +182,7 @@ function listPage(mode) {
   const [done, total] = completion(mode);
   const next = content[mode].find(item => !getRecord(mode, item.id).completed);
   const reviewCount = content[mode].filter(item => intervals.some(days => due(getRecord(mode, item.id), days))).length;
-  const subtitle = mode === 'programming' ? '从 C 手写基础练到 UART、状态机和 RTOS。' : '先闭卷口述，再展开参考答案和面试追问。';
+  const subtitle = mode === 'programming' ? '从 C 手写基础练到 UART、状态机和 RTOS。' : '先认识题目里的概念，再口述或查看参考答案。';
   const offlineLauncher = mode === 'programming' && location.protocol === 'file:'
     ? ' <a class="button" href="http://127.0.0.1:8765/">本地编译练习</a>' : '';
   const nextLink = next ? `<a class="button" href="#${mode}/${next.id}">${done ? '继续练习' : '开始练习'} · ${next.id}</a>` : '';
@@ -214,7 +214,9 @@ function detailPage(mode, item) {
   } else {
     const followTitle = item.followLabel.replace(/^追问 · /, '');
     const lesson = item.lesson.replace(/\n?```text\n[\s\S]*?\n```\s*$/, '');
-    body = `<p>先用 30–60 秒口述你的回答。</p><details><summary>展开参考答案</summary>${markdown(item.answer)}</details>
+    body = `<section class="question-intro" aria-label="先认识题目里的概念">
+      <h3>先认识题目里的概念</h3>${markdown(item.intro)}
+    </section><details><summary>展开参考答案</summary>${markdown(item.answer)}</details>
       <details class="interview-lesson"><summary>原理讲解与图示</summary><div class="prose">${markdown(lesson)}${figure}</div></details>
       <details><summary>查看追问</summary><p>${inline(followTitle)}</p><details><summary>展开追问答案</summary>${markdown(item.follow)}</details></details>`;
   }
